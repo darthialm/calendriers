@@ -138,6 +138,16 @@
   #modalNom input { padding: 18px; font-size: 22px; border-radius: 14px; border: none; width: 100%; color: var(--texte); }
   #modalNom button { margin-top: 14px; padding: 18px; font-size: 20px; border-radius: 14px; background: #111; color: #fff; font-weight: 800; }
 
+  #modalNom { overflow-y: auto; }
+  #nomsExistants:not(:empty) { margin-bottom: 16px; }
+  #nomsExistants .t { font-size: 14px; opacity: .9; margin-bottom: 8px; font-weight: 600; }
+  #nomsExistants .liste { display: flex; flex-wrap: wrap; gap: 8px; }
+  #modalNom #nomsExistants button { margin: 0; padding: 12px 16px; font-size: 18px; border-radius: 999px; background: #fff; color: var(--rouge); }
+  #modalNom #nomsExistants button.choisi { background: #111; color: #fff; }
+  #nomAvert { font-size: 15px; margin-top: 8px; min-height: 20px; font-weight: 600; }
+  .fusion { background: var(--doux); border-radius: 14px; padding: 12px; }
+  .fusion select { width: 100%; padding: 12px; border-radius: 12px; border: 2px solid var(--bord); font: inherit; font-size: 17px; background: #fff; margin-top: 4px; }
+  .fusion .fl { font-size: 14px; font-weight: 600; margin-top: 8px; }
   #modalGPS { position: fixed; inset: 0; z-index: 3001; background: #1e3a8a; color: #fff; display: none;
     flex-direction: column; justify-content: center; padding: calc(var(--safe-top) + 24px) 24px calc(var(--safe-bot) + 24px); overflow-y: auto; }
   #modalGPS.ouvert { display: flex; }
@@ -268,7 +278,9 @@
 <div id="modalNom">
   <h1>🚒 Bonjour !</h1>
   <p>Quel est ton prénom ? Il sera associé à chaque passage et à chaque encaissement.</p>
+  <div id="nomsExistants"></div>
   <input id="inputNom" placeholder="Prénom" autocomplete="given-name" maxlength="30">
+  <div id="nomAvert"></div>
   <button id="btnValiderNom">C'est parti</button>
 </div>
 
@@ -484,6 +496,7 @@ function rafraichir() {
   }
   majCompteurs();
   if ($("#bilan").classList.contains("ouvert")) rendreBilan();
+  if ($("#modalNom").classList.contains("ouvert")) rendreNoms();
 }
 
 function majCompteurs() {
@@ -874,7 +887,45 @@ function rendreBilan() {
     })()}
     <label class="petit">Tournée</label>
     <div class="info">🏠 ${tous.length} maisons visitées · ✅ ${ventes.length} ventes · 🔁 ${tous.filter(m => m.statut === "absent").length} à repasser · ⛔ ${tous.filter(m => m.statut === "refus").length} refus</div>
+    <label class="petit">Corriger / fusionner un prénom</label>
+    <div class="fusion">
+      <div style="font-size:14px;color:var(--gris)">Pour une faute de frappe (ex : « Julein » → « Julien ») : toutes les ventes et passages sont transférés, sur tous les téléphones.</div>
+      <div class="fl">Remplacer :</div>
+      <select id="fusionDe"><option value="">— choisir —</option>${nomsConnus().map(e => `<option value="${esc(e.nom)}">${esc(e.nom)} (${e.n})</option>`).join("")}</select>
+      <div class="fl">Par :</div>
+      <select id="fusionVers"><option value="">— choisir —</option>${nomsConnus().map(e => `<option value="${esc(e.nom)}">${esc(e.nom)}</option>`).join("")}<option value="__autre">✎ Autre orthographe…</option></select>
+      <button class="btn principal" id="btnFusion" style="width:100%;margin-top:12px">🔀 Fusionner</button>
+    </div>
   `;
+  // On garde la sélection si la caisse se met à jour en direct
+  const de = $("#fusionDe"), vers = $("#fusionVers");
+  de.value = fusionSel.de; vers.value = fusionSel.vers;
+  de.onchange = () => fusionSel.de = de.value;
+  vers.onchange = () => fusionSel.vers = vers.value;
+  $("#btnFusion").onclick = fusionnerNoms;
+}
+
+let fusionSel = { de: "", vers: "" };
+function fusionnerNoms() {
+  const de = $("#fusionDe").value;
+  let vers = $("#fusionVers").value;
+  if (vers === "__autre") vers = (prompt(`Nouvelle orthographe pour « ${de || "?"} » :`, de) || "").replace(/\s+/g, " ").trim();
+  if (!de || !vers) { toast("Choisis les deux prénoms"); return; }
+  if (de === vers) { toast("Ce sont les mêmes prénoms"); return; }
+  const aModifier = Object.entries(maisons).filter(([, m]) => CHAMPS_NOM.some(c => m[c] === de));
+  const ventes = aModifier.filter(([, m]) => m.statut === "vendu" && m.encaissePar === de);
+  const total = ventes.reduce((a, [, m]) => a + (Number(m.montant) || 0), 0);
+  if (!confirm(`Remplacer « ${de} » par « ${vers} » ?\n\n${aModifier.length} maison(s) concernée(s), dont ${ventes.length} vente(s) pour ${euros(total)}.\n\nCette opération s'applique à tous les téléphones.`)) return;
+  for (const [id, m] of aModifier) {
+    const d = { ...m };
+    for (const c of CHAMPS_NOM) if (d[c] === de) d[c] = vers;
+    store.save(id, d);
+  }
+  if (pompier === de) { pompier = vers; lsSet(LS_NOM, pompier); $("#nomPompier").textContent = pompier; }
+  fusionSel = { de: "", vers: "" };
+  vibrer(60);
+  toast(`🔀 « ${de} » fusionné dans « ${vers} »`);
+  rendreBilan();
 }
 function ouvrirBilan() { rendreBilan(); $("#voile").classList.add("ouvert"); $("#bilan").classList.add("ouvert"); }
 function fermerBilan() { $("#bilan").classList.remove("ouvert"); if (!$("#fiche").classList.contains("ouvert")) $("#voile").classList.remove("ouvert"); }
@@ -911,15 +962,63 @@ $("#btnFermerSecteurs").onclick = fermerSecteurs;
 /* ==========================================================================
    10) PRÉNOM DU POMPIER
    ========================================================================== */
+const CHAMPS_NOM = ["creePar", "majPar", "encaissePar", "dernierPassagePar"];
+/* "Hélène ", "helene", "HELENE" => même clé */
+function cleNom(s) { return String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim().toLowerCase(); }
+function nomsConnus() {
+  const vus = new Map();   // clé -> { nom, n }
+  for (const m of Object.values(maisons)) for (const c of CHAMPS_NOM) {
+    if (!m[c]) continue;
+    const k = cleNom(m[c]);
+    const e = vus.get(k) || { nom: m[c], n: 0 };
+    e.n++; vus.set(k, e);
+  }
+  if (pompier && !vus.has(cleNom(pompier))) vus.set(cleNom(pompier), { nom: pompier, n: 0 });
+  return [...vus.values()].sort((a, b) => a.nom.localeCompare(b.nom, "fr"));
+}
+/* Distance d'édition (pour repérer « Julein » ≈ « Julien ») */
+function distance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+function majAvertNom() {
+  const k = cleNom($("#inputNom").value);
+  $$("#nomsExistants button").forEach(b => b.classList.toggle("choisi", cleNom(b.dataset.nom) === k));
+  if (!k) { $("#nomAvert").textContent = ""; return; }
+  const noms = nomsConnus();
+  if (noms.some(e => cleNom(e.nom) === k)) { $("#nomAvert").textContent = "✔ Prénom déjà connu"; return; }
+  const proche = k.length < 3 ? null : noms.map(e => ({ ...e, d: distance(cleNom(e.nom), k) }))
+    .filter(e => e.d <= 2).sort((a, b) => a.d - b.d || b.n - a.n)[0];
+  $("#nomAvert").innerHTML = proche ? `⚠ Tu voulais dire <u data-prop="${esc(proche.nom)}">${esc(proche.nom)}</u> ? Sinon, un nouveau pompier sera créé.` : "Nouveau pompier";
+  const u = $("#nomAvert [data-prop]");
+  if (u) u.onclick = () => { $("#inputNom").value = u.dataset.prop; majAvertNom(); };
+}
+
+function rendreNoms() {
+  const noms = nomsConnus();
+  const html = noms.length ? `<div class="t">Touche ton prénom :</div><div class="liste">${
+    noms.map(e => `<button data-nom="${esc(e.nom)}">${esc(e.nom)}</button>`).join("")}</div><div class="t" style="margin-top:14px">…ou tape-le s'il n'est pas dans la liste :</div>` : "";
+  if (html === rendreNoms._dernier) return;   // évite de redessiner pour rien
+  rendreNoms._dernier = html;
+  $("#nomsExistants").innerHTML = html;
+  $$("#nomsExistants button").forEach(b => b.onclick = () => { vibrer(); $("#inputNom").value = b.dataset.nom; majAvertNom(); });
+  majAvertNom();
+}
 function demanderNom() {
   $("#inputNom").value = pompier;
+  rendreNoms._dernier = null; rendreNoms(); majAvertNom();
   $("#modalNom").classList.add("ouvert");
-  setTimeout(() => $("#inputNom").focus(), 100);
 }
+$("#inputNom").oninput = majAvertNom;
 function validerNom() {
-  const n = $("#inputNom").value.trim();
+  let n = $("#inputNom").value.replace(/\s+/g, " ").trim();
   if (!n) { $("#inputNom").focus(); return; }
-  pompier = n.charAt(0).toUpperCase() + n.slice(1);
+  // Si le prénom existe déjà (aux majuscules / accents / espaces près), on reprend l'orthographe existante
+  const existant = nomsConnus().find(e => cleNom(e.nom) === cleNom(n));
+  pompier = existant ? existant.nom : n.charAt(0).toUpperCase() + n.slice(1);
   lsSet(LS_NOM, pompier);
   $("#nomPompier").textContent = pompier;
   $("#modalNom").classList.remove("ouvert");
