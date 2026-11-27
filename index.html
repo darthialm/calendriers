@@ -138,6 +138,16 @@
   #modalNom input { padding: 18px; font-size: 22px; border-radius: 14px; border: none; width: 100%; color: var(--texte); }
   #modalNom button { margin-top: 14px; padding: 18px; font-size: 20px; border-radius: 14px; background: #111; color: #fff; font-weight: 800; }
 
+  #modalGPS { position: fixed; inset: 0; z-index: 3001; background: #1e3a8a; color: #fff; display: none;
+    flex-direction: column; justify-content: center; padding: calc(var(--safe-top) + 24px) 24px calc(var(--safe-bot) + 24px); overflow-y: auto; }
+  #modalGPS.ouvert { display: flex; }
+  #modalGPS h1 { font-size: 30px; margin: 0 0 10px; }
+  #modalGPS p { margin: 0 0 14px; font-size: 17px; line-height: 1.45; }
+  #gpsAide { background: rgba(255,255,255,.12); border-radius: 14px; padding: 0 14px; font-size: 15px; line-height: 1.6; }
+  #gpsAide:not(:empty) { padding: 12px 14px; }
+  #modalGPS button { margin-top: 14px; padding: 18px; font-size: 20px; border-radius: 14px; background: #fff; color: #1e3a8a; font-weight: 800; }
+  #modalGPS button.secondaire { background: rgba(255,255,255,.18); color: #fff; font-size: 17px; padding: 14px; }
+  #modalGPS button.lien { background: none; color: rgba(255,255,255,.8); font-size: 15px; font-weight: 600; text-decoration: underline; padding: 8px; }
   #toast { position: fixed; left: 50%; bottom: calc(var(--safe-bot) + 96px); transform: translateX(-50%) translateY(20px);
     background: #111; color: #fff; padding: 12px 18px; border-radius: 12px; z-index: 4000; opacity: 0;
     transition: all .25s; pointer-events: none; font-weight: 600; max-width: 90vw; text-align: center; }
@@ -260,6 +270,16 @@
   <p>Quel est ton prénom ? Il sera associé à chaque passage et à chaque encaissement.</p>
   <input id="inputNom" placeholder="Prénom" autocomplete="given-name" maxlength="30">
   <button id="btnValiderNom">C'est parti</button>
+</div>
+
+<!-- ================= MODALE LOCALISATION ================= -->
+<div id="modalGPS">
+  <h1>📍 Ma position</h1>
+  <p id="gpsTexte"></p>
+  <div id="gpsAide"></div>
+  <button id="btnActiverGPS">📍 Activer ma position</button>
+  <button id="btnCopierLien" class="secondaire">📋 Copier le lien</button>
+  <button id="btnPasseGPS" class="lien">Continuer sans ma position</button>
 </div>
 
 <div id="toast"></div>
@@ -485,24 +505,130 @@ map.on("click", e => {
 /* ==========================================================================
    5) GÉOLOCALISATION
    ========================================================================== */
-let marqueurMoi = null, cercleMoi = null, suivre = false, derniere = null;
-function demarrerGPS() {
-  if (!("geolocation" in navigator)) { toast("GPS non disponible"); return; }
-  navigator.geolocation.watchPosition(p => {
-    derniere = [p.coords.latitude, p.coords.longitude];
-    if (!marqueurMoi) {
-      marqueurMoi = L.marker(derniere, { icon: L.divIcon({ className: "", html: '<div class="moi"></div>', iconSize: [20, 20], iconAnchor: [10, 10] }), interactive: false, zIndexOffset: 1000 }).addTo(map);
-      cercleMoi = L.circle(derniere, { radius: p.coords.accuracy, color: "#2563eb", weight: 1, fillOpacity: .08, interactive: false }).addTo(map);
-    } else { marqueurMoi.setLatLng(derniere); cercleMoi.setLatLng(derniere).setRadius(p.coords.accuracy); }
-    if (suivre) map.setView(derniere, Math.max(map.getZoom(), 18));
-  }, err => {
-    toast(err.code === 1 ? "📍 Autorise la localisation dans le navigateur" : "📍 Position introuvable");
-    suivre = false; $("#btnGPS").classList.remove("actif");
-  }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+let marqueurMoi = null, cercleMoi = null, suivre = false, derniere = null, watchId = null, centrerAuPremier = false;
+const GPS_OPTS = { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 };
+
+function positionRecue(p) {
+  derniere = [p.coords.latitude, p.coords.longitude];
+  if (!marqueurMoi) {
+    marqueurMoi = L.marker(derniere, { icon: L.divIcon({ className: "", html: '<div class="moi"></div>', iconSize: [20, 20], iconAnchor: [10, 10] }), interactive: false, zIndexOffset: 1000 }).addTo(map);
+    cercleMoi = L.circle(derniere, { radius: p.coords.accuracy, color: "#2563eb", weight: 1, fillOpacity: .08, interactive: false }).addTo(map);
+  } else { marqueurMoi.setLatLng(derniere); cercleMoi.setLatLng(derniere).setRadius(p.coords.accuracy); }
+  if (centrerAuPremier || suivre) { map.setView(derniere, Math.max(map.getZoom(), 18)); centrerAuPremier = false; }
+  lsSet("cal_gps_ok", "1");
 }
+function erreurGPS(err) {
+  suivre = false; $("#btnGPS").classList.remove("actif");
+  if (err.code === 1) { if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; } lsSet("cal_gps_ok", "0"); ouvrirModalGPS("refuse"); }
+  else toast(err.code === 3 ? "📍 Position lente à venir… (sors dehors / active le GPS)" : "📍 Position introuvable – active la localisation du téléphone");
+}
+function demarrerGPS(centrer) {
+  if (!("geolocation" in navigator)) { ouvrirModalGPS("absent"); return; }
+  if (centrer) centrerAuPremier = true;
+  if (watchId === null) watchId = navigator.geolocation.watchPosition(positionRecue, erreurGPS, GPS_OPTS);
+}
+
+/* --- Demande d'autorisation, compatible tous navigateurs ---------------------
+   - La demande est lancée DIRECTEMENT dans un appui de l'utilisateur (bouton) :
+     obligatoire pour Safari/iPhone et certains navigateurs, sinon la fenêtre
+     d'autorisation ne s'affiche pas.
+   - Si le navigateur a déjà refusé, il ne redemande plus jamais tout seul :
+     on affiche alors la marche à suivre adaptée au navigateur détecté.
+   ------------------------------------------------------------------------- */
+const UA = navigator.userAgent;
+const NAV = {
+  ios: /iPhone|iPad|iPod/.test(UA) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1),
+  android: /Android/.test(UA),
+  samsung: /SamsungBrowser/.test(UA),
+  firefox: /Firefox|FxiOS/.test(UA),
+  chromeIOS: /CriOS/.test(UA),
+  edge: /Edg/.test(UA),
+  inapp: /FBAN|FBAV|FB_IAB|Instagram|Messenger|Snapchat|Line\/|LinkedInApp|; wv\)/.test(UA)
+};
+
+async function etatPermission() {
+  try { return (await navigator.permissions.query({ name: "geolocation" })).state; } catch { return "inconnu"; }
+}
+
+function aideNavigateur() {
+  if (NAV.inapp) return `Tu es dans le <b>navigateur intégré d'une appli</b> (Facebook, Messenger, Instagram…) qui bloque la localisation.<br><br>
+    Touche <b>⋮</b> ou <b>⋯</b> en haut à droite ▸ <b>« Ouvrir dans ${NAV.ios ? "Safari" : "Chrome"} »</b>, ou copie le lien ci-dessous et colle-le dans ${NAV.ios ? "Safari" : "Chrome"}.`;
+  if (NAV.ios && NAV.chromeIOS) return `<b>Chrome sur iPhone :</b><br>1. Ouvre <b>Réglages</b> du téléphone ▸ <b>Chrome</b> ▸ <b>Position</b> ▸ « <b>Lorsque l'app est active</b> ».<br>2. Reviens ici et touche <b>Réessayer</b>.`;
+  if (NAV.ios && NAV.firefox) return `<b>Firefox sur iPhone :</b><br>1. <b>Réglages</b> du téléphone ▸ <b>Firefox</b> ▸ <b>Position</b> ▸ « <b>Lorsque l'app est active</b> ».<br>2. Reviens ici et touche <b>Réessayer</b>.`;
+  if (NAV.ios) return `<b>Safari sur iPhone :</b><br>
+    1. <b>Réglages</b> du téléphone ▸ <b>Confidentialité et sécurité</b> ▸ <b>Service de localisation</b> : <b>activé</b>.<br>
+    2. Dans la même liste : <b>Sites web Safari</b> ▸ « <b>Lorsque l'app est active</b> ».<br>
+    3. Reviens dans Safari, touche <b>aA</b> (ou l'icône à gauche de l'adresse) ▸ <b>Réglages du site web</b> ▸ <b>Position</b> ▸ <b>Autoriser</b>.<br>
+    4. Touche <b>Réessayer</b> (ou recharge la page).`;
+  if (NAV.samsung) return `<b>Samsung Internet :</b><br>
+    1. Touche le <b>cadenas 🔒</b> à gauche de l'adresse ▸ <b>Autorisations</b> ▸ <b>Position</b> ▸ <b>Autoriser</b>.<br>
+    2. Sinon : menu <b>≡</b> ▸ <b>Paramètres</b> ▸ <b>Sites et téléchargements</b> ▸ <b>Autorisations des sites</b> ▸ <b>Position</b>.<br>
+    3. Vérifie que la <b>Localisation</b> est activée dans le volet du haut du téléphone, puis <b>Réessayer</b>.`;
+  if (NAV.firefox) return `<b>Firefox :</b><br>1. Touche le <b>cadenas 🔒</b> à gauche de l'adresse ▸ <b>Position</b> ▸ supprime le blocage / <b>Autoriser</b>.<br>2. Vérifie que la <b>Localisation</b> du téléphone est activée, puis <b>Réessayer</b>.`;
+  if (NAV.android) return `<b>Chrome sur Android :</b><br>
+    1. Touche l'icône <b>⚙ / 🔒</b> à gauche de l'adresse ▸ <b>Autorisations</b> ▸ <b>Position</b> ▸ <b>Autoriser</b>.<br>
+    2. Vérifie que la <b>Localisation</b> est activée dans le volet du haut du téléphone.<br>
+    3. Si Chrome lui-même n'a pas le droit : <b>Paramètres</b> du téléphone ▸ <b>Applications</b> ▸ <b>Chrome</b> ▸ <b>Autorisations</b> ▸ <b>Position</b> ▸ <b>Autoriser</b>.<br>
+    4. Touche <b>Réessayer</b>.`;
+  return `Clique sur le <b>cadenas 🔒</b> à gauche de l'adresse ▸ <b>Position / Localisation</b> ▸ <b>Autoriser</b>, puis <b>Réessayer</b>.`;
+}
+
+function ouvrirModalGPS(mode) {
+  const m = $("#modalGPS");
+  const txt = $("#gpsTexte"), aide = $("#gpsAide"), btn = $("#btnActiverGPS");
+  $("#btnCopierLien").style.display = NAV.inapp ? "" : "none";
+  if (!window.isSecureContext) {
+    txt.innerHTML = "La localisation ne fonctionne que sur une adresse <b>https://</b>. Ouvre l'appli avec son lien https.";
+    aide.innerHTML = ""; btn.style.display = "none";
+  } else if (mode === "absent") {
+    txt.innerHTML = "Ce navigateur ne gère pas la localisation. Ouvre l'appli avec <b>Chrome</b> (Android) ou <b>Safari</b> (iPhone).";
+    aide.innerHTML = ""; btn.style.display = "none";
+  } else if (mode === "refuse" || NAV.inapp) {
+    txt.innerHTML = NAV.inapp ? "La localisation est bloquée ici." : "⚠ La localisation a été <b>refusée</b>. Le navigateur ne la redemandera pas tout seul, il faut l'autoriser à la main :";
+    aide.innerHTML = aideNavigateur(); btn.style.display = ""; btn.textContent = "🔄 Réessayer";
+  } else {
+    txt.innerHTML = "Pour te placer sur la carte et retrouver les maisons, l'appli a besoin de ta position.<br><br>Touche le bouton puis choisis <b>« Autoriser »</b> dans la fenêtre qui s'ouvre.";
+    aide.innerHTML = ""; btn.style.display = ""; btn.textContent = "📍 Activer ma position";
+  }
+  m.classList.add("ouvert");
+}
+function fermerModalGPS() { $("#modalGPS").classList.remove("ouvert"); }
+
+/* Appelée directement dans un appui (geste utilisateur) => la fenêtre s'ouvre */
+function demanderPositionMaintenant() {
+  if (!("geolocation" in navigator)) { ouvrirModalGPS("absent"); return; }
+  $("#btnActiverGPS").textContent = "⏳ Recherche…";
+  navigator.geolocation.getCurrentPosition(p => {
+    fermerModalGPS(); positionRecue(p); map.setView(derniere, 18);
+    toast("📍 Position trouvée"); demarrerGPS(false);
+  }, err => {
+    if (err.code === 1) ouvrirModalGPS("refuse");
+    else { fermerModalGPS(); toast("📍 Signal GPS faible – la position arrivera dès que possible"); demarrerGPS(true); }
+  }, GPS_OPTS);
+}
+
+/* Au lancement : démarre seul si déjà autorisé, sinon affiche l'écran de demande */
+async function verifierGPS() {
+  if (!("geolocation" in navigator) || !window.isSecureContext) { ouvrirModalGPS("absent"); return; }
+  const etat = await etatPermission();
+  if (etat === "granted" || (etat === "inconnu" && lsGet("cal_gps_ok") === "1")) { demarrerGPS(true); return; }
+  ouvrirModalGPS(etat === "denied" ? "refuse" : "demande");
+  try {
+    const st = await navigator.permissions.query({ name: "geolocation" });
+    st.onchange = () => { if (st.state === "granted") { fermerModalGPS(); demarrerGPS(true); } };
+  } catch {}
+}
+
+$("#btnActiverGPS").onclick = () => { vibrer(); demanderPositionMaintenant(); };
+$("#btnPasseGPS").onclick = () => { fermerModalGPS(); toast("Tu pourras activer ta position avec 📍"); };
+$("#btnCopierLien").onclick = () => {
+  const url = location.href.split("#")[0];
+  (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => toast("Lien copié ✔"), () => prompt("Copie ce lien :", url));
+};
+
 $("#btnGPS").onclick = () => {
   vibrer();
-  if (!marqueurMoi) { suivre = true; $("#btnGPS").classList.add("actif"); demarrerGPS(); toast("Recherche de ta position…"); return; }
+  if (!marqueurMoi) { suivre = true; $("#btnGPS").classList.add("actif"); demanderPositionMaintenant(); return; }
   suivre = !suivre;
   $("#btnGPS").classList.toggle("actif", suivre);
   if (suivre && derniere) map.setView(derniere, Math.max(map.getZoom(), 18));
@@ -799,6 +925,9 @@ function validerNom() {
   $("#modalNom").classList.remove("ouvert");
   toast(`👋 Bonne tournée ${pompier} !`);
   rafraichir();
+  // Demande de position lancée DANS l'appui sur « C'est parti » => la fenêtre
+  // d'autorisation s'ouvre aussi sur iPhone/Safari.
+  if (watchId === null) { ouvrirModalGPS("demande"); demanderPositionMaintenant(); }
 }
 $("#btnValiderNom").onclick = validerNom;
 $("#inputNom").onkeydown = e => { if (e.key === "Enter") validerNom(); };
@@ -809,7 +938,7 @@ $("#btnPompier").onclick = demanderNom;
    ========================================================================== */
 $("#nomPompier").textContent = pompier || "—";
 majFiltre();
-if (!pompier) demanderNom();
+if (!pompier) demanderNom(); else verifierGPS();
 setTimeout(() => $("#aide").style.opacity = 0, 5000);
 initStockage().catch(e => { console.error(e); setSync("err", "Erreur de démarrage"); toast("⚠ " + e.message); });
 </script>
