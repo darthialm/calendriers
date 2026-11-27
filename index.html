@@ -1,0 +1,817 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#c8102e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Tournée Calendriers</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root {
+    --rouge: #c8102e;
+    --vert: #1e9e4a;
+    --orange: #f08c00;
+    --refus: #d62828;
+    --gris: #6b7280;
+    --fond: #ffffff;
+    --texte: #111827;
+    --bord: #e5e7eb;
+    --doux: #f3f4f6;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bot: env(safe-area-inset-bottom, 0px);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--fond); color: var(--texte);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 16px; }
+  button { font: inherit; cursor: pointer; border: none; }
+  input, textarea { font: inherit; }
+
+  /* ---------- Barre du haut ---------- */
+  #topbar { position: fixed; top: 0; left: 0; right: 0; z-index: 1000;
+    padding: calc(var(--safe-top) + 8px) 10px 8px; display: flex; align-items: center; gap: 8px;
+    background: var(--rouge); color: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+  #topbar .titre { font-weight: 700; font-size: 17px; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #btnPompier { background: rgba(255,255,255,.18); color: #fff; padding: 8px 12px; border-radius: 999px;
+    font-weight: 600; display: flex; align-items: center; gap: 6px; max-width: 55%; }
+  #btnPompier span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #sync { width: 12px; height: 12px; border-radius: 50%; background: #9ca3af; flex: none; border: 2px solid #fff; }
+  #sync.ok { background: #22c55e; } #sync.local { background: #facc15; } #sync.err { background: #111; }
+
+  /* ---------- Carte ---------- */
+  #map { position: fixed; inset: 0; z-index: 1; }
+  .leaflet-top { top: calc(var(--safe-top) + 60px); }
+
+  /* ---------- Boutons flottants ---------- */
+  #fabs { position: fixed; right: 12px; bottom: calc(var(--safe-bot) + 16px); z-index: 1000;
+    display: flex; flex-direction: column; gap: 12px; align-items: flex-end; }
+  .fab { min-width: 60px; height: 60px; border-radius: 30px; background: #fff; color: var(--texte);
+    box-shadow: 0 3px 12px rgba(0,0,0,.3); font-size: 15px; font-weight: 700; padding: 0 18px;
+    display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .fab.rond { width: 60px; padding: 0; font-size: 26px; }
+  .fab.actif { background: var(--orange); color: #fff; }
+  #btnCaisse { background: var(--rouge); color: #fff; }
+  #compteurs { position: fixed; left: 12px; bottom: calc(var(--safe-bot) + 16px); z-index: 1000;
+    background: rgba(255,255,255,.95); border-radius: 14px; padding: 8px 12px; box-shadow: 0 3px 12px rgba(0,0,0,.2);
+    font-size: 14px; line-height: 1.5; font-weight: 600; }
+  #compteurs i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+  #aide { position: fixed; left: 50%; transform: translateX(-50%); top: calc(var(--safe-top) + 66px); z-index: 999;
+    background: rgba(17,24,39,.85); color: #fff; padding: 8px 14px; border-radius: 999px; font-size: 14px;
+    pointer-events: none; transition: opacity .4s; white-space: nowrap; }
+
+  /* ---------- Marqueurs ---------- */
+  .pin { width: 30px; height: 30px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 1px 5px rgba(0,0,0,.5);
+    display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 800; font-size: 13px; }
+  .pin.vendu { background: var(--vert); } .pin.absent { background: var(--orange); }
+  .pin.refus { background: var(--refus); } .pin.nouveau { background: var(--gris); }
+  .moi { width: 20px; height: 20px; border-radius: 50%; background: #2563eb; border: 3px solid #fff;
+    box-shadow: 0 0 0 6px rgba(37,99,235,.25); }
+
+  /* ---------- Panneaux (bottom sheet) ---------- */
+  .voile { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 2000; display: none; }
+  .voile.ouvert { display: block; }
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2001; background: #fff;
+    border-radius: 20px 20px 0 0; max-height: 92vh; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    padding: 10px 16px calc(var(--safe-bot) + 16px); transform: translateY(105%); transition: transform .25s ease;
+    box-shadow: 0 -4px 20px rgba(0,0,0,.25); }
+  .sheet.ouvert { transform: translateY(0); }
+  .poignee { width: 44px; height: 5px; border-radius: 3px; background: #d1d5db; margin: 0 auto 10px; }
+  .sheet h2 { margin: 4px 0 12px; font-size: 20px; }
+  .ligne { display: flex; gap: 8px; }
+  .ligne > * { flex: 1; }
+  label.petit { display: block; font-size: 13px; color: var(--gris); font-weight: 600; margin: 14px 0 6px; text-transform: uppercase; letter-spacing: .03em; }
+  .champ { width: 100%; padding: 12px; border: 2px solid var(--bord); border-radius: 12px; background: #fff; font-size: 17px; }
+  .champ:focus { outline: none; border-color: var(--rouge); }
+  #adrNum { flex: 0 0 90px; }
+  #adrEtat { font-size: 13px; color: var(--gris); margin-top: 4px; min-height: 18px; }
+
+  .statuts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .statut { padding: 14px 4px; border-radius: 14px; font-weight: 800; font-size: 15px; color: #fff; min-height: 74px;
+    opacity: .45; transition: opacity .15s, transform .1s; line-height: 1.2; }
+  .statut .ico { font-size: 24px; display: block; margin-bottom: 2px; }
+  .statut.vendu { background: var(--vert); } .statut.absent { background: var(--orange); } .statut.refus { background: var(--refus); }
+  .statut.choisi { opacity: 1; outline: 4px solid #111; outline-offset: 2px; }
+  .statut:active, .gros:active, .chip:active { transform: scale(.96); }
+
+  .bloc { display: none; background: var(--doux); border-radius: 14px; padding: 4px 12px 12px; margin-top: 12px; }
+  .bloc.visible { display: block; }
+  .montants { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .gros { padding: 16px 0; border-radius: 12px; background: #fff; border: 2px solid var(--bord); font-size: 19px; font-weight: 800; color: var(--texte); }
+  .gros.choisi { background: var(--vert); border-color: var(--vert); color: #fff; }
+  .paiement .gros.choisi { background: #1f2937; border-color: #1f2937; }
+  .qte { display: flex; align-items: center; gap: 10px; }
+  .qte button { width: 54px; height: 54px; border-radius: 12px; background: #fff; border: 2px solid var(--bord); font-size: 26px; font-weight: 800; }
+  .qte output { font-size: 26px; font-weight: 800; min-width: 40px; text-align: center; }
+  .info { font-size: 15px; margin-top: 10px; }
+  .info b { color: var(--rouge); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chip { padding: 8px 12px; border-radius: 999px; background: var(--doux); border: 1px solid var(--bord); font-size: 14px; }
+
+  .actions { display: flex; gap: 8px; margin-top: 18px; }
+  .btn { padding: 16px; border-radius: 14px; font-weight: 800; font-size: 17px; }
+  .btn.principal { background: var(--rouge); color: #fff; flex: 1; }
+  .btn.secondaire { background: var(--doux); color: var(--texte); }
+  .btn.danger { background: #fff; color: var(--refus); border: 2px solid #fecaca; }
+  .btn:disabled { opacity: .4; }
+
+  /* ---------- Bilan ---------- */
+  .kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .kpi { background: var(--doux); border-radius: 14px; padding: 12px; }
+  .kpi .v { font-size: 26px; font-weight: 800; }
+  .kpi .l { font-size: 13px; color: var(--gris); font-weight: 600; }
+  .kpi.big { grid-column: span 2; background: var(--vert); color: #fff; }
+  .kpi.big .l { color: rgba(255,255,255,.85); }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 15px; }
+  th, td { padding: 10px 6px; text-align: right; border-bottom: 1px solid var(--bord); }
+  th:first-child, td:first-child { text-align: left; }
+  th { font-size: 12px; color: var(--gris); text-transform: uppercase; }
+  tr.total td { font-weight: 800; border-top: 2px solid var(--texte); border-bottom: none; }
+  tr.moiLigne td:first-child { color: var(--rouge); font-weight: 800; }
+
+  /* ---------- Modale prénom ---------- */
+  #modalNom { position: fixed; inset: 0; z-index: 3000; background: var(--rouge); color: #fff; display: none;
+    flex-direction: column; justify-content: center; padding: 24px; }
+  #modalNom.ouvert { display: flex; }
+  #modalNom h1 { font-size: 30px; margin: 0 0 6px; }
+  #modalNom p { opacity: .9; margin: 0 0 22px; }
+  #modalNom input { padding: 18px; font-size: 22px; border-radius: 14px; border: none; width: 100%; color: var(--texte); }
+  #modalNom button { margin-top: 14px; padding: 18px; font-size: 20px; border-radius: 14px; background: #111; color: #fff; font-weight: 800; }
+
+  #toast { position: fixed; left: 50%; bottom: calc(var(--safe-bot) + 96px); transform: translateX(-50%) translateY(20px);
+    background: #111; color: #fff; padding: 12px 18px; border-radius: 12px; z-index: 4000; opacity: 0;
+    transition: all .25s; pointer-events: none; font-weight: 600; max-width: 90vw; text-align: center; }
+  #toast.vu { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+
+<!-- ================= BARRE DU HAUT ================= -->
+<header id="topbar">
+  <div id="sync" title="Synchronisation"></div>
+  <div class="titre">🚒 Calendriers</div>
+  <button id="btnPompier" aria-label="Changer de pompier">👤 <span id="nomPompier">—</span> ✎</button>
+</header>
+
+<div id="map"></div>
+<div id="aide">Touchez une maison pour l'ajouter</div>
+
+<!-- ================= COMPTEURS & BOUTONS ================= -->
+<div id="compteurs"></div>
+<div id="fabs">
+  <button class="fab rond" id="btnSecteur" aria-label="Aller à une commune">🗺️</button>
+  <button class="fab" id="btnFiltre">🔁 Repasses</button>
+  <button class="fab rond" id="btnGPS" aria-label="Me localiser">📍</button>
+  <button class="fab" id="btnCaisse">💶 Caisse</button>
+</div>
+
+<!-- ================= FICHE MAISON ================= -->
+<div class="voile" id="voile"></div>
+<section class="sheet" id="fiche" aria-label="Fiche maison">
+  <div class="poignee"></div>
+  <h2 id="ficheTitre">Nouvelle maison</h2>
+
+  <div class="ligne">
+    <input class="champ" id="adrNum" placeholder="N°" inputmode="text">
+    <input class="champ" id="adrRue" placeholder="Rue">
+  </div>
+  <div id="adrEtat"></div>
+
+  <label class="petit">Résultat du passage</label>
+  <div class="statuts">
+    <button class="statut vendu" data-statut="vendu"><span class="ico">✅</span>Vendu</button>
+    <button class="statut absent" data-statut="absent"><span class="ico">🔁</span>Absent<br>À repasser</button>
+    <button class="statut refus" data-statut="refus"><span class="ico">⛔</span>Refus</button>
+  </div>
+
+  <!-- Bloc VENDU -->
+  <div class="bloc" id="blocVendu">
+    <label class="petit">Calendriers</label>
+    <div class="qte">
+      <button id="qteMoins">−</button><output id="qte">1</output><button id="qtePlus">+</button>
+    </div>
+    <label class="petit">Montant total</label>
+    <div class="montants">
+      <button class="gros" data-montant="5">5 €</button>
+      <button class="gros" data-montant="10">10 €</button>
+      <button class="gros" data-montant="15">15 €</button>
+      <button class="gros" data-montant="20">20 €</button>
+    </div>
+    <input class="champ" id="montantAutre" type="number" inputmode="decimal" min="0" step="0.5" placeholder="Autre montant (€)" style="margin-top:8px">
+    <label class="petit">Paiement</label>
+    <div class="ligne paiement">
+      <button class="gros" data-paiement="especes">💶 Espèces</button>
+      <button class="gros" data-paiement="cheque">🧾 Chèque</button>
+    </div>
+    <div class="info" id="infoVendu"></div>
+  </div>
+
+  <!-- Bloc ABSENT -->
+  <div class="bloc" id="blocAbsent">
+    <div class="info" id="infoAbsent"></div>
+  </div>
+
+  <!-- Bloc REFUS -->
+  <div class="bloc" id="blocRefus">
+    <div class="info">⛔ Cette maison ne sera plus proposée en repasse.</div>
+  </div>
+
+  <label class="petit">Note (optionnel)</label>
+  <input class="champ" id="note" placeholder="ex : chien, repasser après 18h…">
+  <div class="chips">
+    <button class="chip" data-note="🐕 Chien">🐕 Chien</button>
+    <button class="chip" data-note="Après 18h">🕕 Après 18h</button>
+    <button class="chip" data-note="Le week-end">📅 Week-end</button>
+    <button class="chip" data-note="Pas de sonnette">🔕 Pas de sonnette</button>
+    <button class="chip" data-note="Déjà acheté ailleurs">🛒 Déjà acheté</button>
+  </div>
+
+  <div id="historique" class="info" style="color:var(--gris);font-size:13px"></div>
+
+  <div class="actions">
+    <button class="btn danger" id="btnSuppr">🗑</button>
+    <button class="btn secondaire" id="btnAnnuler">Annuler</button>
+    <button class="btn principal" id="btnEnregistrer">Enregistrer</button>
+  </div>
+</section>
+
+<!-- ================= BILAN / CAISSE ================= -->
+<section class="sheet" id="bilan" aria-label="Caisse et bilan">
+  <div class="poignee"></div>
+  <h2>💶 Caisse / Bilan</h2>
+  <div id="bilanContenu"></div>
+  <div class="actions">
+    <button class="btn secondaire" id="btnExport">⬇ Export CSV</button>
+    <button class="btn principal" id="btnFermerBilan">Fermer</button>
+  </div>
+</section>
+
+<!-- ================= SECTEURS ================= -->
+<section class="sheet" id="secteurs" aria-label="Aller à une commune">
+  <div class="poignee"></div>
+  <h2>🗺️ Aller à…</h2>
+  <div id="listeCommunes" style="display:grid;gap:8px"></div>
+  <div class="actions"><button class="btn principal" id="btnFermerSecteurs">Fermer</button></div>
+</section>
+
+<!-- ================= MODALE PRÉNOM ================= -->
+<div id="modalNom">
+  <h1>🚒 Bonjour !</h1>
+  <p>Quel est ton prénom ? Il sera associé à chaque passage et à chaque encaissement.</p>
+  <input id="inputNom" placeholder="Prénom" autocomplete="given-name" maxlength="30">
+  <button id="btnValiderNom">C'est parti</button>
+</div>
+
+<div id="toast"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script type="module">
+/* ==========================================================================
+   1) CONFIGURATION FIREBASE
+   --------------------------------------------------------------------------
+   Remplace les valeurs ci-dessous par celles de TON projet Firebase
+   (Console Firebase > ⚙ Paramètres du projet > Vos applications > </> Web).
+   Tant que les valeurs contiennent "REMPLACER_PAR_TA_CONFIG", l'application
+   fonctionne en MODE LOCAL (données uniquement sur ce téléphone, pastille jaune).
+   ========================================================================== */
+const firebaseConfig = {
+  apiKey:            "AIzaSyAvtMpxgO8Kgh2gV1s9bOkyKt1dk2XMziw",
+  authDomain:        "calendriers-2981e.firebaseapp.com",
+  projectId:         "calendriers-2981e",
+  storageBucket:     "calendriers-2981e.firebasestorage.app",
+  messagingSenderId: "1014908262291",
+  appId:             "1:1014908262291:web:1398a0d108e3179a7fba66"
+};
+
+/* Nom de la collection Firestore. Change-le chaque année (ex : "tournee_2027")
+   pour repartir d'une carte vierge sans effacer l'historique. */
+const COLLECTION = "tournee_2026";
+
+/* Secteur de la tournée (vue d'ensemble au premier lancement, puis la carte
+   reprend là où tu l'avais laissée). La carte n'est PAS limitée : on peut
+   toujours se déplacer en dehors. */
+const SECTEUR = [[45.145, -0.875], [45.315, -0.715]];
+const COMMUNES = [
+  { nom: "Pauillac – centre",          pos: [45.1990, -0.7480], z: 16 },
+  { nom: "Pauillac – Le Pouyalet",     pos: [45.2160, -0.7610], z: 16 },
+  { nom: "Saint-Estèphe",              pos: [45.2630, -0.7720], z: 15 },
+  { nom: "Saint-Seurin-de-Cadourne",   pos: [45.2900, -0.7900], z: 15 },
+  { nom: "Cissac-Médoc",               pos: [45.2260, -0.8290], z: 15 },
+  { nom: "Saint-Sauveur",              pos: [45.2030, -0.8250], z: 15 },
+  { nom: "Saint-Julien-Beychevelle",   pos: [45.1660, -0.7420], z: 15 }
+];
+
+/* ==========================================================================
+   2) ÉTAT DE L'APPLICATION
+   ========================================================================== */
+const MODE_FIREBASE = !Object.values(firebaseConfig).some(v => String(v).includes("REMPLACER_PAR_TA_CONFIG"));
+const LS_NOM = "cal_pompier", LS_DATA = "cal_maisons_" + COLLECTION, LS_FILTRE = "cal_filtre";
+
+let pompier = lsGet(LS_NOM) || "";
+let maisons = {};            // id -> données
+let marqueurs = {};          // id -> L.Marker
+let filtreRepasses = lsGet(LS_FILTRE) === "1";
+let edition = null;          // { id, lat, lng, nouveau: bool }
+let choix = { statut: null, montant: null, paiement: null, qte: 1 };
+let tempMarker = null;
+let store;                   // { save(id, data), remove(id) }
+
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+
+function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c])); }
+function euros(n) { return (Number(n) || 0).toLocaleString("fr-FR", { style: "currency", currency: "EUR" }); }
+function heure(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  return d.toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" }) + " à " +
+         d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+}
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("vu");
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("vu"), 2200);
+}
+function vibrer(ms = 30) { try { navigator.vibrate && navigator.vibrate(ms); } catch {} }
+function nouvelId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+
+/* ==========================================================================
+   3) STOCKAGE : Firebase (temps réel) ou local (secours)
+   ========================================================================== */
+async function initStockage() {
+  if (!MODE_FIREBASE) {
+    setSync("local", "Mode local (Firebase non configuré)");
+    try { maisons = JSON.parse(lsGet(LS_DATA) || "{}"); } catch { maisons = {}; }
+    store = {
+      save: (id, d) => { maisons[id] = d; lsSet(LS_DATA, JSON.stringify(maisons)); rafraichir(); },
+      remove: id => { delete maisons[id]; lsSet(LS_DATA, JSON.stringify(maisons)); rafraichir(); }
+    };
+    rafraichir();
+    return;
+  }
+
+  // Chargement des modules Firebase (SDK web modulaire v10, via CDN officiel)
+  const V = "10.12.2";
+  const { initializeApp } = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-app.js`);
+  const { getAuth, signInAnonymously, onAuthStateChanged } = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-auth.js`);
+  const fs = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-firestore.js`);
+
+  const app = initializeApp(firebaseConfig);
+  // Cache hors-ligne : les saisies sont gardées sur le téléphone en zone blanche
+  // puis envoyées automatiquement dès que le réseau revient.
+  const db = fs.initializeFirestore(app, {
+    localCache: fs.persistentLocalCache({ tabManager: fs.persistentMultipleTabManager() })
+  });
+  const auth = getAuth(app);
+
+  const col = fs.collection(db, COLLECTION);
+
+  /* ÉCONOMIE DE DONNÉES / QUOTA GRATUIT
+     Chaque téléphone garde une copie des maisons dans son localStorage, et ne
+     demande ensuite à Firebase QUE les maisons modifiées depuis sa dernière
+     synchro (champ "srv" = heure du serveur). Une maison n'est donc
+     téléchargée qu'une fois par téléphone, au lieu d'à chaque ouverture.
+     Les suppressions sont "douces" (supprime: true) pour être transmises. */
+  const LS_SYNC = "cal_sync_" + COLLECTION;
+  let derniereSync = 0;
+  try {
+    const c = JSON.parse(lsGet(LS_SYNC) || "null");
+    if (c) { maisons = c.maisons || {}; derniereSync = c.srv || 0; }
+  } catch {}
+  rafraichir();
+  let tSave;
+  const sauverCache = () => { clearTimeout(tSave); tSave = setTimeout(() => lsSet(LS_SYNC, JSON.stringify({ srv: derniereSync, maisons })), 500); };
+
+  store = {
+    save: (id, d) => fs.setDoc(fs.doc(col, id), { ...d, srv: fs.serverTimestamp() })
+      .catch(e => { console.error(e); toast("⚠ Erreur d'enregistrement"); }),
+    remove: id => fs.setDoc(fs.doc(col, id), { supprime: true, majPar: pompier, majLe: Date.now(), srv: fs.serverTimestamp() })
+      .catch(e => { console.error(e); toast("⚠ Erreur de suppression"); })
+  };
+
+  let ecoute = false;
+  onAuthStateChanged(auth, user => {
+    if (!user || ecoute) return;
+    ecoute = true;
+    // Marge de 10 min pour ne rien rater (décalage d'horloge, écritures en vol)
+    const depuis = fs.Timestamp.fromMillis(Math.max(0, derniereSync - 10 * 60 * 1000));
+    const q = fs.query(col, fs.where("srv", ">", depuis));
+    fs.onSnapshot(q, { includeMetadataChanges: true }, snap => {
+      for (const ch of snap.docChanges()) {
+        const d = ch.doc.data({ serverTimestamps: "estimate" });
+        if (!ch.doc.metadata.hasPendingWrites && d.srv) derniereSync = Math.max(derniereSync, d.srv.toMillis());
+        if (d.supprime || ch.type === "removed") delete maisons[ch.doc.id];
+        else maisons[ch.doc.id] = { ...d, srv: null };
+      }
+      rafraichir();
+      sauverCache();
+      if (snap.metadata.hasPendingWrites) setSync("local", "En attente de réseau…");
+      else if (snap.metadata.fromCache) setSync("local", "Hors-ligne (cache)");
+      else setSync("ok", "Synchronisé en temps réel");
+    }, err => { console.error(err); setSync("err", "Erreur Firebase : " + err.code); toast("⚠ Firebase : " + err.code); });
+  });
+
+  signInAnonymously(auth).catch(e => {
+    console.error(e); setSync("err", "Connexion anonyme refusée");
+    toast("⚠ Active la connexion « Anonyme » dans Firebase Authentication");
+  });
+}
+
+function setSync(etat, titre) { const s = $("#sync"); s.className = etat; s.title = titre; }
+
+/* ==========================================================================
+   4) CARTE LEAFLET
+   ========================================================================== */
+const map = L.map("map", { zoomControl: false, tap: true });
+(() => {
+  try {
+    const v = JSON.parse(lsGet("cal_vue"));
+    if (v && v.lat) { map.setView([v.lat, v.lng], v.z); return; }
+  } catch {}
+  map.fitBounds(SECTEUR);
+})();
+map.on("moveend", () => { const c = map.getCenter(); lsSet("cal_vue", JSON.stringify({ lat: c.lat, lng: c.lng, z: map.getZoom() })); });
+L.control.zoom({ position: "topleft" }).addTo(map);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, subdomains: "abc",
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+}).addTo(map);
+
+function icone(m) {
+  const st = m.statut || "nouveau";
+  const txt = st === "absent" ? (m.passages || 1) : st === "vendu" ? "€" : st === "refus" ? "✕" : "?";
+  return L.divIcon({ className: "", html: `<div class="pin ${st}">${txt}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] });
+}
+
+function visible(m) { return !filtreRepasses || m.statut === "absent"; }
+
+function rafraichir() {
+  // Ajout / mise à jour
+  for (const [id, m] of Object.entries(maisons)) {
+    if (!visible(m)) { if (marqueurs[id]) { map.removeLayer(marqueurs[id]); delete marqueurs[id]; } continue; }
+    if (!marqueurs[id]) {
+      marqueurs[id] = L.marker([m.lat, m.lng], { icon: icone(m) }).addTo(map)
+        .on("click", e => { L.DomEvent.stopPropagation(e); ouvrirFiche(id); });
+    } else {
+      marqueurs[id].setIcon(icone(m));
+      marqueurs[id].setLatLng([m.lat, m.lng]);
+    }
+  }
+  // Suppression des maisons effacées
+  for (const id of Object.keys(marqueurs)) {
+    if (!maisons[id]) { map.removeLayer(marqueurs[id]); delete marqueurs[id]; }
+  }
+  majCompteurs();
+  if ($("#bilan").classList.contains("ouvert")) rendreBilan();
+}
+
+function majCompteurs() {
+  const l = Object.values(maisons);
+  const n = s => l.filter(m => m.statut === s).length;
+  const cal = l.filter(m => m.statut === "vendu").reduce((a, m) => a + (Number(m.qte) || 1), 0);
+  $("#compteurs").innerHTML =
+    `<div><i style="background:var(--vert)"></i>${n("vendu")} vendus · ${cal} cal.</div>
+     <div><i style="background:var(--orange)"></i>${n("absent")} à repasser</div>
+     <div><i style="background:var(--refus)"></i>${n("refus")} refus</div>`;
+}
+
+/* Appui sur la carte => nouvelle maison */
+map.on("click", e => {
+  if (!pompier) return demanderNom();
+  ouvrirFiche(null, e.latlng);
+});
+
+/* ==========================================================================
+   5) GÉOLOCALISATION
+   ========================================================================== */
+let marqueurMoi = null, cercleMoi = null, suivre = false, derniere = null;
+function demarrerGPS() {
+  if (!("geolocation" in navigator)) { toast("GPS non disponible"); return; }
+  navigator.geolocation.watchPosition(p => {
+    derniere = [p.coords.latitude, p.coords.longitude];
+    if (!marqueurMoi) {
+      marqueurMoi = L.marker(derniere, { icon: L.divIcon({ className: "", html: '<div class="moi"></div>', iconSize: [20, 20], iconAnchor: [10, 10] }), interactive: false, zIndexOffset: 1000 }).addTo(map);
+      cercleMoi = L.circle(derniere, { radius: p.coords.accuracy, color: "#2563eb", weight: 1, fillOpacity: .08, interactive: false }).addTo(map);
+    } else { marqueurMoi.setLatLng(derniere); cercleMoi.setLatLng(derniere).setRadius(p.coords.accuracy); }
+    if (suivre) map.setView(derniere, Math.max(map.getZoom(), 18));
+  }, err => {
+    toast(err.code === 1 ? "📍 Autorise la localisation dans le navigateur" : "📍 Position introuvable");
+    suivre = false; $("#btnGPS").classList.remove("actif");
+  }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+}
+$("#btnGPS").onclick = () => {
+  vibrer();
+  if (!marqueurMoi) { suivre = true; $("#btnGPS").classList.add("actif"); demarrerGPS(); toast("Recherche de ta position…"); return; }
+  suivre = !suivre;
+  $("#btnGPS").classList.toggle("actif", suivre);
+  if (suivre && derniere) map.setView(derniere, Math.max(map.getZoom(), 18));
+  toast(suivre ? "📍 Suivi de ta position activé" : "Suivi désactivé");
+};
+map.on("dragstart", () => { if (suivre) { suivre = false; $("#btnGPS").classList.remove("actif"); } });
+
+/* ==========================================================================
+   6) ADRESSE AUTOMATIQUE (API Adresse – gouvernement)
+   ========================================================================== */
+async function adresseInverse(lat, lng) {
+  const urls = [
+    `https://api-adresse.data.gouv.fr/reverse/?lon=${lng}&lat=${lat}&limit=1`,
+    `https://data.geopf.fr/geocodage/reverse?lon=${lng}&lat=${lat}&limit=1` // secours (nouvelle adresse de l'API)
+  ];
+  for (const u of urls) {
+    try {
+      const r = await fetch(u);
+      if (!r.ok) continue;
+      const j = await r.json();
+      const p = j.features?.[0]?.properties;
+      if (p) return { numero: p.housenumber || "", rue: p.street || p.name || "", ville: p.city || "", distance: p.distance };
+    } catch {}
+  }
+  return null;
+}
+
+/* ==========================================================================
+   7) FICHE MAISON
+   ========================================================================== */
+function ouvrirFiche(id, latlng) {
+  if (!pompier) return demanderNom();
+  const m = id ? maisons[id] : null;
+  edition = m ? { id, lat: m.lat, lng: m.lng, nouveau: false } : { id: nouvelId(), lat: latlng.lat, lng: latlng.lng, nouveau: true };
+
+  choix = {
+    statut: m?.statut || null,
+    montant: m?.montant ?? null,
+    paiement: m?.paiement || null,
+    qte: m?.qte || 1
+  };
+  $("#ficheTitre").textContent = m ? "Modifier la maison" : "Nouvelle maison";
+  $("#adrNum").value = m?.numero || "";
+  $("#adrRue").value = m?.rue || "";
+  $("#note").value = m?.note || "";
+  $("#montantAutre").value = (m?.montant && ![5, 10, 15, 20].includes(m.montant)) ? m.montant : "";
+  $("#adrEtat").textContent = "";
+  $("#btnSuppr").style.display = m ? "" : "none";
+
+  // Historique
+  const h = [];
+  if (m?.creePar) h.push(`Ajoutée par ${esc(m.creePar)} ${heure(m.creeLe)}`);
+  if (m?.majPar) h.push(`Dernière modif : ${esc(m.majPar)} ${heure(m.majLe)}`);
+  $("#historique").innerHTML = h.join("<br>");
+
+  if (!m) {
+    if (tempMarker) map.removeLayer(tempMarker);
+    tempMarker = L.marker([latlng.lat, latlng.lng], { icon: icone({ statut: "nouveau" }) }).addTo(map);
+    $("#adrEtat").textContent = "🔎 Recherche de l'adresse…";
+    const idDemande = edition.id;
+    adresseInverse(latlng.lat, latlng.lng).then(a => {
+      if (!edition || edition.id !== idDemande) return;
+      if (!a) { $("#adrEtat").textContent = "Adresse introuvable – saisis-la à la main"; return; }
+      edition.ville = a.ville;
+      if (!$("#adrNum").value) $("#adrNum").value = a.numero;
+      if (!$("#adrRue").value) $("#adrRue").value = a.rue;
+      $("#adrEtat").textContent = `📍 ${a.ville}${a.distance != null ? " · à " + Math.round(a.distance) + " m" : ""}${a.numero ? "" : " · numéro non trouvé"}`;
+    });
+  }
+  majFiche();
+  $("#voile").classList.add("ouvert");
+  $("#fiche").classList.add("ouvert");
+  $("#fiche").scrollTop = 0;
+}
+
+function fermerFiche() {
+  $("#fiche").classList.remove("ouvert");
+  $("#voile").classList.remove("ouvert");
+  if (tempMarker) { map.removeLayer(tempMarker); tempMarker = null; }
+  edition = null;
+}
+
+function majFiche() {
+  const m = edition && !edition.nouveau ? maisons[edition.id] : null;
+  $$(".statut").forEach(b => b.classList.toggle("choisi", b.dataset.statut === choix.statut));
+  $("#blocVendu").classList.toggle("visible", choix.statut === "vendu");
+  $("#blocAbsent").classList.toggle("visible", choix.statut === "absent");
+  $("#blocRefus").classList.toggle("visible", choix.statut === "refus");
+  $$("[data-montant]").forEach(b => b.classList.toggle("choisi", Number(b.dataset.montant) === choix.montant && !$("#montantAutre").value));
+  $$("[data-paiement]").forEach(b => b.classList.toggle("choisi", b.dataset.paiement === choix.paiement));
+  $("#qte").textContent = choix.qte;
+
+  const encaisseur = (m?.statut === "vendu" && m.encaissePar) ? m.encaissePar : pompier;
+  $("#infoVendu").innerHTML = `Encaissé par : <b>${esc(encaisseur)}</b>` + (m?.venduLe ? ` · ${heure(m.venduLe)}` : "");
+
+  const passages = m?.passages || 0;
+  const prochain = (m?.statut === "absent" ? passages : passages) + 1;
+  $("#infoAbsent").innerHTML =
+    `En enregistrant : <b>Passage ${prochain}</b> à ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}` +
+    (m?.dernierPassage ? `<br>Dernier passage : ${heure(m.dernierPassage)}${m.dernierPassagePar ? " (" + esc(m.dernierPassagePar) + ")" : ""}` : "");
+
+  let ok = !!choix.statut;
+  if (choix.statut === "vendu") ok = montantFinal() > 0 && !!choix.paiement;
+  $("#btnEnregistrer").disabled = !ok;
+}
+
+function montantFinal() {
+  const autre = parseFloat(String($("#montantAutre").value).replace(",", "."));
+  return autre > 0 ? autre : (choix.montant || 0);
+}
+
+$$(".statut").forEach(b => b.onclick = () => { vibrer(); choix.statut = b.dataset.statut; majFiche(); });
+$$("[data-montant]").forEach(b => b.onclick = () => { vibrer(); choix.montant = Number(b.dataset.montant); $("#montantAutre").value = ""; majFiche(); });
+$("#montantAutre").oninput = () => { if ($("#montantAutre").value) choix.montant = null; majFiche(); };
+$$("[data-paiement]").forEach(b => b.onclick = () => { vibrer(); choix.paiement = b.dataset.paiement; majFiche(); });
+$("#qtePlus").onclick = () => { vibrer(); choix.qte = Math.min(20, choix.qte + 1); majFiche(); };
+$("#qteMoins").onclick = () => { vibrer(); choix.qte = Math.max(1, choix.qte - 1); majFiche(); };
+$$(".chip").forEach(b => b.onclick = () => {
+  const n = $("#note"); const t = b.dataset.note;
+  if (!n.value.includes(t)) n.value = n.value ? n.value + " · " + t : t;
+});
+$("#btnAnnuler").onclick = fermerFiche;
+$("#voile").onclick = () => { fermerFiche(); fermerBilan(); $("#secteurs").classList.remove("ouvert"); };
+
+$("#btnEnregistrer").onclick = () => {
+  if (!edition || !choix.statut) return;
+  const ancien = maisons[edition.id] || {};
+  const now = Date.now();
+  const d = {
+    ...ancien,
+    lat: edition.lat, lng: edition.lng,
+    numero: $("#adrNum").value.trim(),
+    rue: $("#adrRue").value.trim(),
+    ville: edition.ville || ancien.ville || "",
+    note: $("#note").value.trim(),
+    statut: choix.statut,
+    creePar: ancien.creePar || pompier,
+    creeLe: ancien.creeLe || now,
+    majPar: pompier, majLe: now
+  };
+
+  if (choix.statut === "vendu") {
+    d.montant = montantFinal();
+    d.paiement = choix.paiement;
+    d.qte = choix.qte;
+    // On garde l'encaisseur d'origine si on corrige une vente existante
+    d.encaissePar = (ancien.statut === "vendu" && ancien.encaissePar) ? ancien.encaissePar : pompier;
+    d.venduLe = (ancien.statut === "vendu" && ancien.venduLe) ? ancien.venduLe : now;
+  } else {
+    delete d.montant; delete d.paiement; delete d.qte; delete d.encaissePar; delete d.venduLe;
+  }
+
+  if (choix.statut === "absent") {
+    d.passages = (ancien.passages || 0) + 1;
+    d.dernierPassage = now;
+    d.dernierPassagePar = pompier;
+  } else {
+    d.passages = ancien.passages || 0;
+  }
+
+  store.save(edition.id, d);
+  vibrer(60);
+  toast(choix.statut === "vendu" ? `✅ ${euros(d.montant)} encaissés par ${d.encaissePar}` :
+        choix.statut === "absent" ? `🔁 Passage ${d.passages} enregistré` : "⛔ Refus enregistré");
+  if (tempMarker) { map.removeLayer(tempMarker); tempMarker = null; }
+  fermerFiche();
+};
+
+$("#btnSuppr").onclick = () => {
+  if (!edition || edition.nouveau) return;
+  if (!confirm("Supprimer définitivement cette maison ?")) return;
+  store.remove(edition.id);
+  toast("Maison supprimée");
+  fermerFiche();
+};
+
+/* ==========================================================================
+   8) FILTRE « REPASSES »
+   ========================================================================== */
+function majFiltre() {
+  $("#btnFiltre").classList.toggle("actif", filtreRepasses);
+  $("#btnFiltre").textContent = filtreRepasses ? "🔁 Repasses seules ✓" : "🔁 Repasses";
+}
+$("#btnFiltre").onclick = () => {
+  vibrer(); filtreRepasses = !filtreRepasses; lsSet(LS_FILTRE, filtreRepasses ? "1" : "0");
+  majFiltre(); rafraichir();
+  toast(filtreRepasses ? "Seules les maisons à repasser sont affichées" : "Toutes les maisons affichées");
+};
+
+/* ==========================================================================
+   9) CAISSE / BILAN
+   ========================================================================== */
+function rendreBilan() {
+  const ventes = Object.values(maisons).filter(m => m.statut === "vendu");
+  const tot = { cal: 0, esp: 0, chq: 0, nbChq: 0 };
+  const parP = {};
+  for (const v of ventes) {
+    const p = v.encaissePar || "?";
+    const q = Number(v.qte) || 1, mt = Number(v.montant) || 0;
+    parP[p] ??= { cal: 0, esp: 0, chq: 0, nbChq: 0, ventes: 0 };
+    parP[p].cal += q; parP[p].ventes++;
+    tot.cal += q;
+    if (v.paiement === "cheque") { parP[p].chq += mt; parP[p].nbChq++; tot.chq += mt; tot.nbChq++; }
+    else { parP[p].esp += mt; tot.esp += mt; }
+  }
+  const global = tot.esp + tot.chq;
+  const tous = Object.values(maisons);
+  const lignes = Object.entries(parP).sort((a, b) => (b[1].esp + b[1].chq) - (a[1].esp + a[1].chq)).map(([p, s]) =>
+    `<tr class="${p === pompier ? "moiLigne" : ""}"><td>${esc(p)}</td><td>${s.cal}</td><td>${euros(s.esp)}</td><td>${euros(s.chq)}${s.nbChq ? ` <small>(${s.nbChq})</small>` : ""}</td><td><b>${euros(s.esp + s.chq)}</b></td></tr>`
+  ).join("");
+  const moi = parP[pompier];
+
+  $("#bilanContenu").innerHTML = `
+    <div class="kpis">
+      <div class="kpi big"><div class="l">Montant global encaissé</div><div class="v">${euros(global)}</div></div>
+      <div class="kpi"><div class="l">Calendriers vendus</div><div class="v">${tot.cal}</div></div>
+      <div class="kpi"><div class="l">Moyenne / calendrier</div><div class="v">${euros(tot.cal ? global / tot.cal : 0)}</div></div>
+      <div class="kpi"><div class="l">💶 Espèces</div><div class="v">${euros(tot.esp)}</div></div>
+      <div class="kpi"><div class="l">🧾 Chèques (${tot.nbChq})</div><div class="v">${euros(tot.chq)}</div></div>
+    </div>
+    ${moi ? `<label class="petit">Ma caisse (${esc(pompier)})</label>
+      <div class="kpi" style="background:#fff1f2"><div class="v" style="color:var(--rouge)">${euros(moi.esp + moi.chq)}</div>
+      <div class="l">${moi.cal} calendrier(s) · ${euros(moi.esp)} espèces · ${euros(moi.chq)} en ${moi.nbChq} chèque(s)</div></div>` : ""}
+    <label class="petit">Détail par pompier</label>
+    ${lignes ? `<table>
+      <thead><tr><th>Pompier</th><th>Cal.</th><th>Espèces</th><th>Chèques</th><th>Total</th></tr></thead>
+      <tbody>${lignes}
+        <tr class="total"><td>Total</td><td>${tot.cal}</td><td>${euros(tot.esp)}</td><td>${euros(tot.chq)}</td><td>${euros(global)}</td></tr>
+      </tbody></table>` : `<p style="color:var(--gris)">Aucune vente pour l'instant.</p>`}
+    ${(() => {
+      const pc = {};
+      for (const m of tous) {
+        const c = m.ville || "Autre";
+        pc[c] ??= { v: 0, a: 0, r: 0, e: 0 };
+        if (m.statut === "vendu") { pc[c].v += Number(m.qte) || 1; pc[c].e += Number(m.montant) || 0; }
+        else if (m.statut === "absent") pc[c].a++;
+        else if (m.statut === "refus") pc[c].r++;
+      }
+      const l = Object.entries(pc).sort((a, b) => b[1].e - a[1].e);
+      return l.length ? `<label class="petit">Par commune</label><table>
+        <thead><tr><th>Commune</th><th>Cal.</th><th>🔁</th><th>Total</th></tr></thead>
+        <tbody>${l.map(([c, s]) => `<tr><td>${esc(c)}</td><td>${s.v}</td><td>${s.a}</td><td>${euros(s.e)}</td></tr>`).join("")}</tbody></table>` : "";
+    })()}
+    <label class="petit">Tournée</label>
+    <div class="info">🏠 ${tous.length} maisons visitées · ✅ ${ventes.length} ventes · 🔁 ${tous.filter(m => m.statut === "absent").length} à repasser · ⛔ ${tous.filter(m => m.statut === "refus").length} refus</div>
+  `;
+}
+function ouvrirBilan() { rendreBilan(); $("#voile").classList.add("ouvert"); $("#bilan").classList.add("ouvert"); }
+function fermerBilan() { $("#bilan").classList.remove("ouvert"); if (!$("#fiche").classList.contains("ouvert")) $("#voile").classList.remove("ouvert"); }
+$("#btnCaisse").onclick = () => { vibrer(); ouvrirBilan(); };
+$("#btnFermerBilan").onclick = fermerBilan;
+
+$("#btnExport").onclick = () => {
+  const cols = ["numero", "rue", "ville", "statut", "qte", "montant", "paiement", "encaissePar", "venduLe", "passages", "dernierPassage", "note", "lat", "lng"];
+  const fmt = (k, v) => (k === "venduLe" || k === "dernierPassage") && v ? new Date(v).toLocaleString("fr-FR") : (v ?? "");
+  const csv = [cols.join(";")].concat(Object.values(maisons).map(m =>
+    cols.map(k => `"${String(fmt(k, m[k])).replace(/"/g, '""')}"`).join(";"))).join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" }));
+  a.download = `${COLLECTION}_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+};
+
+/* ==========================================================================
+   9 bis) SECTEURS / COMMUNES
+   ========================================================================== */
+function fermerSecteurs() { $("#secteurs").classList.remove("ouvert"); $("#voile").classList.remove("ouvert"); }
+$("#listeCommunes").innerHTML =
+  `<button class="gros" data-c="-1" style="font-size:17px;padding:14px">🧭 Tout le secteur</button>` +
+  COMMUNES.map((c, i) => `<button class="gros" data-c="${i}" style="font-size:17px;padding:14px;text-align:left;padding-left:16px">${esc(c.nom)}</button>`).join("");
+$$("#listeCommunes [data-c]").forEach(b => b.onclick = () => {
+  const i = Number(b.dataset.c);
+  suivre = false; $("#btnGPS").classList.remove("actif");
+  if (i < 0) map.fitBounds(SECTEUR); else map.setView(COMMUNES[i].pos, COMMUNES[i].z);
+  fermerSecteurs();
+});
+$("#btnSecteur").onclick = () => { vibrer(); $("#voile").classList.add("ouvert"); $("#secteurs").classList.add("ouvert"); };
+$("#btnFermerSecteurs").onclick = fermerSecteurs;
+
+/* ==========================================================================
+   10) PRÉNOM DU POMPIER
+   ========================================================================== */
+function demanderNom() {
+  $("#inputNom").value = pompier;
+  $("#modalNom").classList.add("ouvert");
+  setTimeout(() => $("#inputNom").focus(), 100);
+}
+function validerNom() {
+  const n = $("#inputNom").value.trim();
+  if (!n) { $("#inputNom").focus(); return; }
+  pompier = n.charAt(0).toUpperCase() + n.slice(1);
+  lsSet(LS_NOM, pompier);
+  $("#nomPompier").textContent = pompier;
+  $("#modalNom").classList.remove("ouvert");
+  toast(`👋 Bonne tournée ${pompier} !`);
+  rafraichir();
+}
+$("#btnValiderNom").onclick = validerNom;
+$("#inputNom").onkeydown = e => { if (e.key === "Enter") validerNom(); };
+$("#btnPompier").onclick = demanderNom;
+
+/* ==========================================================================
+   DÉMARRAGE
+   ========================================================================== */
+$("#nomPompier").textContent = pompier || "—";
+majFiltre();
+if (!pompier) demanderNom();
+setTimeout(() => $("#aide").style.opacity = 0, 5000);
+initStockage().catch(e => { console.error(e); setSync("err", "Erreur de démarrage"); toast("⚠ " + e.message); });
+</script>
+</body>
+</html>
