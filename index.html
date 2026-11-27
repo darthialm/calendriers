@@ -157,6 +157,13 @@
   #gpsAide:not(:empty) { padding: 12px 14px; }
   #modalGPS button { margin-top: 14px; padding: 18px; font-size: 20px; border-radius: 14px; background: #fff; color: #1e3a8a; font-weight: 800; }
   #modalGPS button.secondaire { background: rgba(255,255,255,.18); color: #fff; font-size: 17px; padding: 14px; }
+  #bandeauGPS { position: fixed; left: 12px; right: 12px; top: calc(var(--safe-top) + 64px); z-index: 1001;
+    background: #fff; border-radius: 14px; box-shadow: 0 3px 12px rgba(0,0,0,.25); padding: 6px 6px 6px 14px;
+    display: none; align-items: center; gap: 6px; font-size: 15px; font-weight: 600; }
+  #bandeauGPS.vu { display: flex; }
+  #bandeauGPS span { flex: 1; }
+  #bandeauGPS button { padding: 10px 14px; border-radius: 10px; font-weight: 700; background: #1e3a8a; color: #fff; }
+  #bandeauGPS #bandeauFermer { background: var(--doux); color: var(--texte); }
   #gpsDiag { margin-top: 14px; font-size: 12px; opacity: .65; text-align: center; line-height: 1.5; }
   #modalGPS button.lien { background: none; color: rgba(255,255,255,.8); font-size: 15px; font-weight: 600; text-decoration: underline; padding: 8px; }
   #toast { position: fixed; left: 50%; bottom: calc(var(--safe-bot) + 96px); transform: translateX(-50%) translateY(20px);
@@ -176,6 +183,11 @@
 
 <div id="map"></div>
 <div id="aide">Touchez une maison pour l'ajouter</div>
+<div id="bandeauGPS">
+  <span>📍 Position non autorisée</span>
+  <button id="bandeauAide">Activer</button>
+  <button id="bandeauFermer" aria-label="Fermer">✕</button>
+</div>
 
 <!-- ================= COMPTEURS & BOUTONS ================= -->
 <div id="compteurs"></div>
@@ -319,7 +331,7 @@ const firebaseConfig = {
 
 /* Version de l'appli : à changer à chaque publication. Les téléphones comparent
    avec la version en ligne et se mettent à jour tout seuls. */
-const VERSION = "2026.11.27-8";
+const VERSION = "2026.11.27-9";
 
 /* Nom de la collection Firestore. Change-le chaque année (ex : "tournee_2027")
    pour repartir d'une carte vierge sans effacer l'historique. */
@@ -539,7 +551,7 @@ function positionRecue(p) {
 function erreurGPS(err) {
   noterErreurGPS(err);
   suivre = false; $("#btnGPS").classList.remove("actif");
-  if (err.code === 1) { if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; } lsSet("cal_gps_ok", "0"); ouvrirModalGPS("refuse"); }
+  if (err.code === 1) { if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; } lsSet("cal_gps_ok", "0"); afficherBandeauGPS(); }
   else toast(err.code === 3 ? "📍 Position lente à venir… (sors dehors / active le GPS)" : "📍 Position introuvable – active la localisation du téléphone");
 }
 function demarrerGPS(centrer) {
@@ -656,16 +668,29 @@ async function majDiagGPS() {
   $("#gpsDiag").textContent = `v${VERSION} · ${nomNavigateur()} · autorisation : ${fr}${derniereErreurGPS ? " · " + derniereErreurGPS : ""}${NAV.ios && window.navigator.standalone ? " · écran d'accueil" : ""}`;
 }
 
-/* Appelée directement dans un appui (geste utilisateur) => la fenêtre s'ouvre */
-function demanderPositionMaintenant() {
-  if (!("geolocation" in navigator)) { ouvrirModalGPS("absent"); return; }
+/* Petit bandeau discret (au lieu d'un écran plein écran) quand la position ne
+   marche pas. Se ferme d'un appui et ne revient plus aux ouvertures suivantes. */
+function afficherBandeauGPS() {
+  if (derniere || lsGet("cal_gps_bandeau_masque") === "1") return;
+  $("#bandeauGPS").classList.add("vu");
+}
+function masquerBandeauGPS(definitif) {
+  $("#bandeauGPS").classList.remove("vu");
+  if (definitif) lsSet("cal_gps_bandeau_masque", "1");
+}
+
+/* Appelée directement dans un appui (geste utilisateur) => la fenêtre s'ouvre.
+   explicite = l'utilisateur a demandé (bouton 📍) : on montre l'aide si refus.
+   Sinon (demande automatique) : simple bandeau discret. */
+function demanderPositionMaintenant(explicite) {
+  if (!("geolocation" in navigator)) { if (explicite) ouvrirModalGPS("absent"); return; }
   $("#btnActiverGPS").textContent = "⏳ Recherche…";
   navigator.geolocation.getCurrentPosition(p => {
-    fermerModalGPS(); positionRecue(p); map.setView(derniere, 18);
+    fermerModalGPS(); masquerBandeauGPS(false); positionRecue(p); map.setView(derniere, 18);
     toast("📍 Position trouvée"); demarrerGPS(false);
   }, err => {
     noterErreurGPS(err);
-    if (err.code === 1) ouvrirModalGPS("refuse");
+    if (err.code === 1) { suivre = false; $("#btnGPS").classList.remove("actif"); if (explicite) ouvrirModalGPS("refuse"); else afficherBandeauGPS(); }
     else { fermerModalGPS(); toast("📍 Signal GPS faible – la position arrivera dès que possible"); demarrerGPS(true); }
   }, GPS_OPTS);
 }
@@ -674,41 +699,36 @@ function demanderPositionMaintenant() {
    Safari… affichent la fenêtre d'autorisation dès le chargement), puis :
    - au premier appui n'importe où sur l'écran, on redemande (navigateurs qui
      exigent un geste de l'utilisateur) ;
-   - si au bout de 2 s on n'a toujours rien, on affiche l'écran « Activer ma
-     position » avec un gros bouton qui relance la demande. */
+   - si ça ne marche pas : petit bandeau discret, jamais d'écran imposé.
+     L'aide complète n'apparaît que si l'utilisateur touche 📍 ou « Aide ». */
 function verifierGPS() {
-  if (!("geolocation" in navigator) || !window.isSecureContext) { ouvrirModalGPS("absent"); return; }
+  if (!("geolocation" in navigator) || !window.isSecureContext) return;
   navigator.geolocation.getCurrentPosition(p => {
-    fermerModalGPS(); positionRecue(p); map.setView(derniere, Math.max(map.getZoom(), 17)); demarrerGPS(false);
+    masquerBandeauGPS(false); positionRecue(p); map.setView(derniere, Math.max(map.getZoom(), 17)); demarrerGPS(false);
   }, err => {
     noterErreurGPS(err);
-    if (err.code === 1) ouvrirModalGPS("refuse");
+    if (err.code === 1) afficherBandeauGPS();
     else demarrerGPS(true);   // autorisé mais signal faible : on continue d'écouter
   }, GPS_OPTS);
 
   const premierAppui = e => {
     if (derniere || watchId !== null) return;
-    if (e.target.closest && e.target.closest("#btnPasseGPS, #btnActiverGPS, #modalNom")) return;
-    demanderPositionMaintenant();
+    if (e.target.closest && e.target.closest("#bandeauGPS, #btnGPS, #modalGPS, #modalNom")) return;
+    demanderPositionMaintenant(false);
   };
   document.addEventListener("pointerdown", premierAppui, { once: true, capture: true });
-
-  setTimeout(async () => {
-    // (si l'écran du prénom est affiché, la demande sera relancée par « C'est parti »)
-    if (derniere || watchId !== null || $("#modalGPS").classList.contains("ouvert") || $("#modalNom").classList.contains("ouvert")) return;
-    const etat = await etatPermission();
-    if (etat !== "granted") ouvrirModalGPS(etat === "denied" ? "refuse" : "demande");
-  }, 2000);
 
   (async () => {
     try {
       const st = await navigator.permissions.query({ name: "geolocation" });
-      st.onchange = () => { if (st.state === "granted") { fermerModalGPS(); demarrerGPS(true); } };
+      st.onchange = () => { if (st.state === "granted") { fermerModalGPS(); masquerBandeauGPS(false); demarrerGPS(true); } };
     } catch {}
   })();
 }
 
-$("#btnActiverGPS").onclick = () => { vibrer(); demanderPositionMaintenant(); };
+$("#btnActiverGPS").onclick = () => { vibrer(); demanderPositionMaintenant(true); };
+$("#bandeauAide").onclick = () => { masquerBandeauGPS(false); demanderPositionMaintenant(true); };
+$("#bandeauFermer").onclick = () => { masquerBandeauGPS(true); toast("Tu pourras activer ta position avec 📍"); };
 $("#btnPasseGPS").onclick = () => { fermerModalGPS(); toast("Tu pourras activer ta position avec 📍"); };
 $("#btnCopierLien").onclick = () => {
   const url = location.href.split("#")[0];
@@ -717,7 +737,7 @@ $("#btnCopierLien").onclick = () => {
 
 $("#btnGPS").onclick = () => {
   vibrer();
-  if (!marqueurMoi) { suivre = true; $("#btnGPS").classList.add("actif"); demanderPositionMaintenant(); return; }
+  if (!marqueurMoi) { suivre = true; $("#btnGPS").classList.add("actif"); demanderPositionMaintenant(true); return; }
   suivre = !suivre;
   $("#btnGPS").classList.toggle("actif", suivre);
   if (suivre && derniere) map.setView(derniere, Math.max(map.getZoom(), 18));
@@ -1102,7 +1122,7 @@ function validerNom() {
   rafraichir();
   // Demande de position lancée DANS l'appui sur « C'est parti » => la fenêtre
   // d'autorisation s'ouvre aussi sur iPhone/Safari.
-  if (watchId === null && !derniere) demanderPositionMaintenant();
+  if (watchId === null && !derniere) demanderPositionMaintenant(false);
 }
 $("#btnValiderNom").onclick = validerNom;
 $("#inputNom").onkeydown = e => { if (e.key === "Enter") validerNom(); };
