@@ -157,6 +157,7 @@
   #gpsAide:not(:empty) { padding: 12px 14px; }
   #modalGPS button { margin-top: 14px; padding: 18px; font-size: 20px; border-radius: 14px; background: #fff; color: #1e3a8a; font-weight: 800; }
   #modalGPS button.secondaire { background: rgba(255,255,255,.18); color: #fff; font-size: 17px; padding: 14px; }
+  #gpsDiag { margin-top: 14px; font-size: 12px; opacity: .65; text-align: center; line-height: 1.5; }
   #modalGPS button.lien { background: none; color: rgba(255,255,255,.8); font-size: 15px; font-weight: 600; text-decoration: underline; padding: 8px; }
   #toast { position: fixed; left: 50%; bottom: calc(var(--safe-bot) + 96px); transform: translateX(-50%) translateY(20px);
     background: #111; color: #fff; padding: 12px 18px; border-radius: 12px; z-index: 4000; opacity: 0;
@@ -292,6 +293,7 @@
   <button id="btnActiverGPS">📍 Activer ma position</button>
   <button id="btnCopierLien" class="secondaire">📋 Copier le lien</button>
   <button id="btnPasseGPS" class="lien">Continuer sans ma position</button>
+  <div id="gpsDiag"></div>
 </div>
 
 <div id="toast"></div>
@@ -314,6 +316,10 @@ const firebaseConfig = {
   messagingSenderId: "1014908262291",
   appId:             "1:1014908262291:web:1398a0d108e3179a7fba66"
 };
+
+/* Version de l'appli : à changer à chaque publication. Les téléphones comparent
+   avec la version en ligne et se mettent à jour tout seuls. */
+const VERSION = "2026.11.27-8";
 
 /* Nom de la collection Firestore. Change-le chaque année (ex : "tournee_2027")
    pour repartir d'une carte vierge sans effacer l'historique. */
@@ -531,6 +537,7 @@ function positionRecue(p) {
   lsSet("cal_gps_ok", "1");
 }
 function erreurGPS(err) {
+  noterErreurGPS(err);
   suivre = false; $("#btnGPS").classList.remove("actif");
   if (err.code === 1) { if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; } lsSet("cal_gps_ok", "0"); ouvrirModalGPS("refuse"); }
   else toast(err.code === 3 ? "📍 Position lente à venir… (sors dehors / active le GPS)" : "📍 Position introuvable – active la localisation du téléphone");
@@ -629,8 +636,25 @@ function ouvrirModalGPS(mode) {
     aide.innerHTML = ""; btn.style.display = ""; btn.textContent = "📍 Activer ma position";
   }
   m.classList.add("ouvert");
+  majDiagGPS();
 }
 function fermerModalGPS() { $("#modalGPS").classList.remove("ouvert"); }
+
+/* Petite ligne de diagnostic en bas de l'écran position (utile pour dépanner à distance) */
+let derniereErreurGPS = "";
+function noterErreurGPS(err) { derniereErreurGPS = `code ${err.code}${err.message ? " – " + err.message : ""}`; }
+function nomNavigateur() {
+  const os = NAV.ios ? "iPhone" : NAV.android ? "Android" : "ordinateur";
+  const n = NAV.inapp ? "navigateur intégré" : NAV.samsung ? "Samsung Internet" : NAV.edge || /EdgiOS/.test(UA) ? "Edge"
+    : NAV.opera ? "Opera" : NAV.brave ? "Brave" : NAV.xiaomi ? "Mi Browser" : NAV.huawei ? "Huawei" : NAV.ddg ? "DuckDuckGo"
+    : NAV.firefox ? "Firefox" : NAV.chromeIOS || /Chrome\//.test(UA) ? "Chrome" : /Safari\//.test(UA) ? "Safari" : "inconnu";
+  return `${n} · ${os}`;
+}
+async function majDiagGPS() {
+  const etat = await etatPermission();
+  const fr = { granted: "autorisée", denied: "refusée", prompt: "pas encore demandée", inconnu: "inconnue" }[etat] || etat;
+  $("#gpsDiag").textContent = `v${VERSION} · ${nomNavigateur()} · autorisation : ${fr}${derniereErreurGPS ? " · " + derniereErreurGPS : ""}${NAV.ios && window.navigator.standalone ? " · écran d'accueil" : ""}`;
+}
 
 /* Appelée directement dans un appui (geste utilisateur) => la fenêtre s'ouvre */
 function demanderPositionMaintenant() {
@@ -640,6 +664,7 @@ function demanderPositionMaintenant() {
     fermerModalGPS(); positionRecue(p); map.setView(derniere, 18);
     toast("📍 Position trouvée"); demarrerGPS(false);
   }, err => {
+    noterErreurGPS(err);
     if (err.code === 1) ouvrirModalGPS("refuse");
     else { fermerModalGPS(); toast("📍 Signal GPS faible – la position arrivera dès que possible"); demarrerGPS(true); }
   }, GPS_OPTS);
@@ -656,6 +681,7 @@ function verifierGPS() {
   navigator.geolocation.getCurrentPosition(p => {
     fermerModalGPS(); positionRecue(p); map.setView(derniere, Math.max(map.getZoom(), 17)); demarrerGPS(false);
   }, err => {
+    noterErreurGPS(err);
     if (err.code === 1) ouvrirModalGPS("refuse");
     else demarrerGPS(true);   // autorisé mais signal faible : on continue d'écouter
   }, GPS_OPTS);
@@ -1087,6 +1113,24 @@ $("#btnPompier").onclick = demanderNom;
    ========================================================================== */
 $("#nomPompier").textContent = pompier || "—";
 majFiltre();
+/* Mise à jour automatique : Safari et les applis « écran d'accueil » gardent
+   souvent l'ancienne page en mémoire. On compare avec la version en ligne et on
+   recharge si besoin (au lancement et à chaque retour dans l'appli). */
+async function verifierMiseAJour() {
+  try {
+    // Même adresse que la page + cache "reload" : on va chercher sur le réseau ET
+    // on remplace la copie en mémoire, donc le rechargement prend la nouvelle version.
+    const r = await fetch(location.href.split("#")[0], { cache: "reload" });
+    const v = ((await r.text()).match(/const VERSION = "([^"]+)"/) || [])[1];
+    if (v && v !== VERSION && sessionStorage.getItem("cal_maj") !== v) {
+      sessionStorage.setItem("cal_maj", v);   // évite une boucle de rechargement
+      location.reload();
+    }
+  } catch {}
+}
+verifierMiseAJour();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) verifierMiseAJour(); });
+
 verifierGPS();               // demande de position immédiate, à chaque ouverture
 if (!pompier) demanderNom();
 setTimeout(() => $("#aide").style.opacity = 0, 5000);
