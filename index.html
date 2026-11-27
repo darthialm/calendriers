@@ -645,16 +645,41 @@ function demanderPositionMaintenant() {
   }, GPS_OPTS);
 }
 
-/* Au lancement : démarre seul si déjà autorisé, sinon affiche l'écran de demande */
-async function verifierGPS() {
+/* Au lancement : on demande la position TOUT DE SUITE (Chrome, Firefox, Samsung,
+   Safari… affichent la fenêtre d'autorisation dès le chargement), puis :
+   - au premier appui n'importe où sur l'écran, on redemande (navigateurs qui
+     exigent un geste de l'utilisateur) ;
+   - si au bout de 2 s on n'a toujours rien, on affiche l'écran « Activer ma
+     position » avec un gros bouton qui relance la demande. */
+function verifierGPS() {
   if (!("geolocation" in navigator) || !window.isSecureContext) { ouvrirModalGPS("absent"); return; }
-  const etat = await etatPermission();
-  if (etat === "granted" || (etat === "inconnu" && lsGet("cal_gps_ok") === "1")) { demarrerGPS(true); return; }
-  ouvrirModalGPS(etat === "denied" ? "refuse" : "demande");
-  try {
-    const st = await navigator.permissions.query({ name: "geolocation" });
-    st.onchange = () => { if (st.state === "granted") { fermerModalGPS(); demarrerGPS(true); } };
-  } catch {}
+  navigator.geolocation.getCurrentPosition(p => {
+    fermerModalGPS(); positionRecue(p); map.setView(derniere, Math.max(map.getZoom(), 17)); demarrerGPS(false);
+  }, err => {
+    if (err.code === 1) ouvrirModalGPS("refuse");
+    else demarrerGPS(true);   // autorisé mais signal faible : on continue d'écouter
+  }, GPS_OPTS);
+
+  const premierAppui = e => {
+    if (derniere || watchId !== null) return;
+    if (e.target.closest && e.target.closest("#btnPasseGPS, #btnActiverGPS, #modalNom")) return;
+    demanderPositionMaintenant();
+  };
+  document.addEventListener("pointerdown", premierAppui, { once: true, capture: true });
+
+  setTimeout(async () => {
+    // (si l'écran du prénom est affiché, la demande sera relancée par « C'est parti »)
+    if (derniere || watchId !== null || $("#modalGPS").classList.contains("ouvert") || $("#modalNom").classList.contains("ouvert")) return;
+    const etat = await etatPermission();
+    if (etat !== "granted") ouvrirModalGPS(etat === "denied" ? "refuse" : "demande");
+  }, 2000);
+
+  (async () => {
+    try {
+      const st = await navigator.permissions.query({ name: "geolocation" });
+      st.onchange = () => { if (st.state === "granted") { fermerModalGPS(); demarrerGPS(true); } };
+    } catch {}
+  })();
 }
 
 $("#btnActiverGPS").onclick = () => { vibrer(); demanderPositionMaintenant(); };
@@ -1051,7 +1076,7 @@ function validerNom() {
   rafraichir();
   // Demande de position lancée DANS l'appui sur « C'est parti » => la fenêtre
   // d'autorisation s'ouvre aussi sur iPhone/Safari.
-  if (watchId === null) { ouvrirModalGPS("demande"); demanderPositionMaintenant(); }
+  if (watchId === null && !derniere) demanderPositionMaintenant();
 }
 $("#btnValiderNom").onclick = validerNom;
 $("#inputNom").onkeydown = e => { if (e.key === "Enter") validerNom(); };
@@ -1062,7 +1087,8 @@ $("#btnPompier").onclick = demanderNom;
    ========================================================================== */
 $("#nomPompier").textContent = pompier || "—";
 majFiltre();
-if (!pompier) demanderNom(); else verifierGPS();
+verifierGPS();               // demande de position immédiate, à chaque ouverture
+if (!pompier) demanderNom();
 setTimeout(() => $("#aide").style.opacity = 0, 5000);
 initStockage().catch(e => { console.error(e); setSync("err", "Erreur de démarrage"); toast("⚠ " + e.message); });
 </script>
