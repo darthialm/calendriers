@@ -556,6 +556,12 @@ const NAV = {
   firefox: /Firefox|FxiOS/.test(UA),
   chromeIOS: /CriOS/.test(UA),
   edge: /Edg/.test(UA),
+  opera: /OPR\/|OPT\/|Opera/.test(UA),
+  brave: !!navigator.brave,
+  xiaomi: /MiuiBrowser|XiaoMi/.test(UA),
+  huawei: /HuaweiBrowser|HMSCore/.test(UA),
+  ddg: /DuckDuckGo|Ddg\//.test(UA),
+  vivaldi: /Vivaldi/.test(UA),
   inapp: /FBAN|FBAV|FB_IAB|Instagram|Messenger|Snapchat|Line\/|LinkedInApp|; wv\)/.test(UA)
 };
 
@@ -566,6 +572,14 @@ async function etatPermission() {
 function aideNavigateur() {
   if (NAV.inapp) return `Tu es dans le <b>navigateur intégré d'une appli</b> (Facebook, Messenger, Instagram…) qui bloque la localisation.<br><br>
     Touche <b>⋮</b> ou <b>⋯</b> en haut à droite ▸ <b>« Ouvrir dans ${NAV.ios ? "Safari" : "Chrome"} »</b>, ou copie le lien ci-dessous et colle-le dans ${NAV.ios ? "Safari" : "Chrome"}.`;
+  // iPhone : tous les navigateurs (Edge, Opera, Brave, DuckDuckGo…) suivent la même logique :
+  // l'autorisation se donne dans Réglages ▸ nom de l'appli ▸ Position.
+  const nomIOS = NAV.chromeIOS ? "Chrome" : NAV.firefox ? "Firefox" : /EdgiOS/.test(UA) ? "Edge" : /OPT\//.test(UA) ? "Opera"
+    : NAV.brave ? "Brave" : NAV.ddg ? "DuckDuckGo" : null;
+  if (NAV.ios && nomIOS) return `<b>${nomIOS} sur iPhone :</b><br>
+    1. <b>Réglages</b> du téléphone ▸ <b>Confidentialité et sécurité</b> ▸ <b>Service de localisation</b> : <b>activé</b>.<br>
+    2. <b>Réglages</b> du téléphone ▸ descends jusqu'à <b>${nomIOS}</b> ▸ <b>Position</b> ▸ « <b>Lorsque l'app est active</b> ».<br>
+    3. Reviens ici et touche <b>Réessayer</b>.`;
   if (NAV.ios && NAV.chromeIOS) return `<b>Chrome sur iPhone :</b><br>1. Ouvre <b>Réglages</b> du téléphone ▸ <b>Chrome</b> ▸ <b>Position</b> ▸ « <b>Lorsque l'app est active</b> ».<br>2. Reviens ici et touche <b>Réessayer</b>.`;
   if (NAV.ios && NAV.firefox) return `<b>Firefox sur iPhone :</b><br>1. <b>Réglages</b> du téléphone ▸ <b>Firefox</b> ▸ <b>Position</b> ▸ « <b>Lorsque l'app est active</b> ».<br>2. Reviens ici et touche <b>Réessayer</b>.`;
   if (NAV.ios) return `<b>Safari sur iPhone :</b><br>
@@ -578,6 +592,17 @@ function aideNavigateur() {
     2. Sinon : menu <b>≡</b> ▸ <b>Paramètres</b> ▸ <b>Sites et téléchargements</b> ▸ <b>Autorisations des sites</b> ▸ <b>Position</b>.<br>
     3. Vérifie que la <b>Localisation</b> est activée dans le volet du haut du téléphone, puis <b>Réessayer</b>.`;
   if (NAV.firefox) return `<b>Firefox :</b><br>1. Touche le <b>cadenas 🔒</b> à gauche de l'adresse ▸ <b>Position</b> ▸ supprime le blocage / <b>Autoriser</b>.<br>2. Vérifie que la <b>Localisation</b> du téléphone est activée, puis <b>Réessayer</b>.`;
+  if (NAV.android && !/Chrome\//.test(UA) || NAV.android && (NAV.edge || NAV.opera || NAV.brave || NAV.xiaomi || NAV.huawei || NAV.ddg || NAV.vivaldi)) {
+    const nom = NAV.edge ? "Edge" : NAV.opera ? "Opera" : NAV.brave ? "Brave" : NAV.xiaomi ? "Mi Browser" : NAV.huawei ? "Huawei Browser"
+      : NAV.ddg ? "DuckDuckGo" : NAV.vivaldi ? "Vivaldi" : "ce navigateur";
+    const appli = nom === "ce navigateur" ? "ton navigateur" : nom;
+    return `<b>${nom} sur Android :</b><br>
+      1. Touche le <b>cadenas 🔒</b> (ou l'icône) à gauche de l'adresse ▸ <b>Autorisations</b> / <b>Paramètres du site</b> ▸ <b>Position</b> ▸ <b>Autoriser</b>.<br>
+      2. Vérifie que la <b>Localisation</b> est activée dans le volet du haut du téléphone.<br>
+      3. Si ${appli} n'a pas le droit : <b>Paramètres</b> du téléphone ▸ <b>Applications</b> ▸ <b>${appli}</b> ▸ <b>Autorisations</b> ▸ <b>Position</b> ▸ <b>Autoriser</b>.<br>
+      4. Touche <b>Réessayer</b>.<br><br>
+      💡 Si ça bloque encore, ouvre le lien dans <b>Chrome</b> (installé sur presque tous les Android) : c'est le plus fiable.`;
+  }
   if (NAV.android) return `<b>Chrome sur Android :</b><br>
     1. Touche l'icône <b>⚙ / 🔒</b> à gauche de l'adresse ▸ <b>Autorisations</b> ▸ <b>Position</b> ▸ <b>Autoriser</b>.<br>
     2. Vérifie que la <b>Localisation</b> est activée dans le volet du haut du téléphone.<br>
