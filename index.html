@@ -79,6 +79,8 @@
     display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 800; font-size: 13px; }
   .pin.vendu { background: var(--vert); } .pin.absent { background: var(--orange); }
   .pin.refus { background: var(--refus); } .pin.nouveau { background: var(--gris); }
+  .cible { width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; }
+  .pin.mini { width: 14px; height: 14px; border-width: 2px; font-size: 0; }
   .moi { width: 20px; height: 20px; border-radius: 50%; background: #2563eb; border: 3px solid #fff;
     box-shadow: 0 0 0 6px rgba(37,99,235,.25); }
 
@@ -379,7 +381,7 @@ const firebaseConfig = {
 
 /* Version de l'appli : à changer à chaque publication. Les téléphones comparent
    avec la version en ligne et se mettent à jour tout seuls. */
-const VERSION = "2026.12.02-4";
+const VERSION = "2026.12.02-5";
 
 /* Nom de la collection Firestore. Change-le chaque année (ex : "tournee_2027")
    pour repartir d'une carte vierge sans effacer l'historique. */
@@ -548,23 +550,43 @@ L.tileLayer("https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0
   { maxZoom: 21, maxNativeZoom: 19, attribution: '&copy; <a href="https://www.ign.fr">IGN</a>' }).addTo(map);
 map.setMaxZoom(21);
 
-function icone(m) {
+function icone(m, mini) {
   const st = m.statut || "nouveau";
+  if (mini) return L.divIcon({ className: "", html: `<div class="cible"><div class="pin mini ${st}"></div></div>`, iconSize: [30, 30], iconAnchor: [15, 15] });
   const txt = st === "absent" ? (m.passages || 1) : st === "vendu" ? "€" : st === "refus" ? "✕" : "?";
   return L.divIcon({ className: "", html: `<div class="pin ${st}">${txt}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] });
 }
 
 function visible(m) { return !filtreRepasses || m.statut === "absent"; }
 
+/* Maisons et zones travaillent ensemble :
+   - maison DANS une zone de la même couleur (absent dans une zone orange,
+     vendu dans une zone verte) => masquée, la zone suffit ;
+   - maison dans une zone d'une autre couleur => petit point sans chiffre ;
+   - maison hors zone => pastille normale.
+   Une maison masquée reste modifiable : toucher sa place sur la carte. */
+const MEME_COULEUR = { passe: "absent", vendu: "vendu" };
+let maisonsMasquees = {};   // id -> maison masquée par une zone
+function zonesAffichees() {
+  return Object.entries(zones).filter(([id, z]) => (!filtreRepasses || statutZone(z) !== "vendu") && !(trace && trace.id === id))
+    .map(([, z]) => ({ st: statutZone(z), poly: ptsVersLatLngs(z.pts || []).map(ll => L.point(ll.lng, ll.lat)) }))
+    .filter(z => z.poly.length >= 3);
+}
 function rafraichir() {
+  const zs = zonesAffichees();
+  maisonsMasquees = {};
   // Ajout / mise à jour
   for (const [id, m] of Object.entries(maisons)) {
-    if (!visible(m)) { if (marqueurs[id]) { map.removeLayer(marqueurs[id]); delete marqueurs[id]; } continue; }
+    const dans = zs.filter(z => dansPolygone(L.point(m.lng, m.lat), z.poly));
+    const masquee = dans.some(z => MEME_COULEUR[z.st] === m.statut);
+    if (masquee) maisonsMasquees[id] = m;
+    if (!visible(m) || masquee) { if (marqueurs[id]) { map.removeLayer(marqueurs[id]); delete marqueurs[id]; } continue; }
+    const ic = icone(m, dans.length > 0);
     if (!marqueurs[id]) {
-      marqueurs[id] = L.marker([m.lat, m.lng], { icon: icone(m) }).addTo(map)
+      marqueurs[id] = L.marker([m.lat, m.lng], { icon: ic }).addTo(map)
         .on("click", e => { L.DomEvent.stopPropagation(e); if (trace) ajouterCoin(e.latlng); else ouvrirFiche(id); });
     } else {
-      marqueurs[id].setIcon(icone(m));
+      marqueurs[id].setIcon(ic);
       marqueurs[id].setLatLng([m.lat, m.lng]);
     }
   }
@@ -595,6 +617,12 @@ map.on("click", e => {
   if (Date.now() < ignorerClicJusqua) return;   // fin d'un appui long (zone)
   if (trace) { ajouterCoin(e.latlng); vibrer(20); return; }   // mode zone : un coin de plus
   if (!pompier) return demanderNom();
+  // Une maison masquée par une zone est juste là ? => on l'ouvre au lieu d'en créer une nouvelle
+  const p = map.latLngToContainerPoint(e.latlng);
+  const proche = Object.entries(maisonsMasquees)
+    .map(([id, m]) => ({ id, d: map.latLngToContainerPoint([m.lat, m.lng]).distanceTo(p) }))
+    .filter(x => x.d < 22).sort((a, b) => a.d - b.d)[0];
+  if (proche) return ouvrirFiche(proche.id);
   ouvrirFiche(null, e.latlng);
 });
 
@@ -1022,30 +1050,13 @@ let trace = null;         // tracé en cours : { id, nouveau, coins: [L.LatLng],
 function ptsVersLatLngs(pts) { const l = []; for (let i = 0; i + 1 < pts.length; i += 2) l.push(L.latLng(pts[i], pts[i + 1])); return l; }
 function latLngsVersPts(l) { const p = []; for (const ll of l) p.push(Math.round(ll.lat * 1e6) / 1e6, Math.round(ll.lng * 1e6) / 1e6); return p; }
 
-/* La couleur d'une zone = les maisons PAS encore notées. Les maisons déjà
-   notées gardent leur propre pastille : on « perce » la zone autour de chacune
-   (petit rond de ~7 m) pour que la couleur de la zone ne passe pas dessus. */
-const RAYON_TROU = 7;   // mètres
-function formeAvecTrous(pts) {
-  const contour = ptsVersLatLngs(pts);
-  if (contour.length < 3) return contour;
-  const poly = contour.map(ll => L.point(ll.lng, ll.lat));
-  const trous = Object.values(maisons).filter(m => visible(m) && dansPolygone(L.point(m.lng, m.lat), poly)).map(m => {
-    const dLat = RAYON_TROU / 111320, dLng = RAYON_TROU / (111320 * Math.cos(m.lat * Math.PI / 180));
-    const rond = [];
-    for (let k = 0; k < 16; k++) { const a = k / 16 * 2 * Math.PI; rond.push([m.lat + dLat * Math.sin(a), m.lng + dLng * Math.cos(a)]); }
-    return rond;
-  });
-  return trous.length ? [contour, ...trous] : contour;
-}
-
 function dessinerZones() {
   for (const [id, z] of Object.entries(zones)) {
     const montrer = (!filtreRepasses || statutZone(z) !== "vendu") && !(trace && trace.id === id);
     if (!montrer) { if (calquesZones[id]) { map.removeLayer(calquesZones[id]); delete calquesZones[id]; } continue; }
     const c = COULEUR_ZONE[statutZone(z)];
     const style = { color: c, fillColor: c, weight: 2, fillOpacity: .3, interactive: false };
-    const formes = formeAvecTrous(z.pts || []);
+    const formes = ptsVersLatLngs(z.pts || []);
     if (!calquesZones[id]) calquesZones[id] = L.polygon(formes, style).addTo(map);
     else calquesZones[id].setLatLngs(formes).setStyle(style);
   }
@@ -1076,7 +1087,7 @@ function commencerTrace(id, coins) {
     poly: L.polygon([], { color: "#2563eb", fillColor: "#2563eb", weight: 3, dashArray: "8 6", fillOpacity: .25, interactive: false }).addTo(map) };
   document.body.classList.add("trace");
   $("#btnZone").classList.add("actif");
-  dessinerZones();
+  rafraichir();
   for (const c of coins) ajouterCoin(c);
   majTrace();
 }
@@ -1106,7 +1117,7 @@ function arreterTrace() {
   trace = null;
   document.body.classList.remove("trace");
   $("#btnZone").classList.remove("actif");
-  dessinerZones();
+  rafraichir();
 }
 $("#zoneRetour").onclick = () => {
   if (!trace || !trace.coins.length) return;
@@ -1177,7 +1188,7 @@ function ouvrirZone(id, pts, idNouveau) {
   zoneEdition = { id: id || idNouveau || nouvelId(), pts: pts || z.pts, nouveau: !z };
   zoneChoix = z ? statutZone(z) : null;   // on choisit soi-même (rien de pré-coché)
   $("#zoneTitre").textContent = z ? "Modifier la zone" : "Nouvelle zone";
-  $("#zoneInfo").textContent = "La couleur s'applique aux maisons PAS encore notées dans la zone. Les maisons déjà notées gardent leur propre pastille.";
+  $("#zoneInfo").textContent = "Dans la zone, les maisons de la même couleur disparaissent (la zone suffit) ; celles d'une autre couleur restent en petit point.";
   $("#zoneNote").value = z?.note || "";
   $("#zoneOutils").style.display = "";
   $("#btnZoneSuppr").style.display = z ? "" : "none";
@@ -1186,7 +1197,7 @@ function ouvrirZone(id, pts, idNouveau) {
   if (z?.majPar && z.majLe !== z.creeLe) h.push(`Dernière modif : ${esc(z.majPar)} ${heure(z.majLe)}`);
   $("#zoneHisto").innerHTML = h.join("<br>");
   if (zoneApercu) map.removeLayer(zoneApercu);
-  zoneApercu = L.polygon(formeAvecTrous(zoneEdition.pts), { weight: 4, fillOpacity: .35, interactive: false }).addTo(map);
+  zoneApercu = L.polygon(ptsVersLatLngs(zoneEdition.pts), { weight: 4, fillOpacity: .35, interactive: false }).addTo(map);
   majZone();
   $("#voile").classList.add("ouvert");
   $("#ficheZone").classList.add("ouvert");
