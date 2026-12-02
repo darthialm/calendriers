@@ -40,7 +40,17 @@
   #sync.ok { background: #22c55e; } #sync.local { background: #facc15; } #sync.err { background: #111; }
 
   /* ---------- Carte ---------- */
-  #map { position: fixed; inset: 0; z-index: 1; }
+  #map { position: fixed; inset: 0; z-index: 1; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .leaflet-control-layers-toggle { width: 44px !important; height: 44px !important; }
+  .leaflet-control-layers-expanded { font-size: 16px; line-height: 2; padding: 8px 12px; }
+  #adrProches:empty { display: none; }
+  #adrProches .chip.choisi { background: var(--vert); border-color: var(--vert); color: #fff; }
+  .statuts.deux { grid-template-columns: repeat(2, 1fr); }
+  .statut.faite { background: var(--vert); } .statut.repasser { background: var(--orange); }
+  #modeZone { position: fixed; left: 50%; transform: translateX(-50%); top: calc(var(--safe-top) + 66px); z-index: 1002;
+    background: var(--vert); color: #fff; padding: 10px 16px; border-radius: 999px; font-size: 15px; font-weight: 700;
+    pointer-events: none; display: none; box-shadow: 0 3px 12px rgba(0,0,0,.3); white-space: nowrap; }
+  #modeZone.vu { display: block; }
   .leaflet-top { top: calc(var(--safe-top) + 60px); }
 
   /* ---------- Boutons flottants ---------- */
@@ -182,7 +192,7 @@
 </header>
 
 <div id="map"></div>
-<div id="aide">Touchez une maison pour l'ajouter</div>
+<div id="aide">Touche une maison pour l'ajouter · appui long + glisser = zone</div>
 <div id="bandeauGPS">
   <span>📍 Position non autorisée</span>
   <button id="bandeauAide">Activer</button>
@@ -209,6 +219,7 @@
     <input class="champ" id="adrRue" placeholder="Rue">
   </div>
   <div id="adrEtat"></div>
+  <div class="chips" id="adrProches"></div>
 
   <label class="petit">Résultat du passage</label>
   <div class="statuts">
@@ -268,6 +279,26 @@
   </div>
 </section>
 
+<!-- ================= FICHE ZONE ================= -->
+<section class="sheet" id="ficheZone" aria-label="Zone">
+  <div class="poignee"></div>
+  <h2 id="zoneTitre">Nouvelle zone</h2>
+  <div class="info" id="zoneInfo" style="margin-top:0;color:var(--gris)"></div>
+  <label class="petit">Cette zone est…</label>
+  <div class="statuts deux">
+    <button class="statut faite" data-zone="faite"><span class="ico">✅</span>Faite</button>
+    <button class="statut repasser" data-zone="repasser"><span class="ico">🔁</span>À repasser</button>
+  </div>
+  <label class="petit">Note (optionnel)</label>
+  <input class="champ" id="zoneNote" placeholder="ex : lotissement des Vignes, personne le matin…">
+  <div id="zoneHisto" class="info" style="color:var(--gris);font-size:13px"></div>
+  <div class="actions">
+    <button class="btn danger" id="btnZoneSuppr">🗑</button>
+    <button class="btn secondaire" id="btnZoneAnnuler">Annuler</button>
+    <button class="btn principal" id="btnZoneOk">Enregistrer</button>
+  </div>
+</section>
+
 <!-- ================= BILAN / CAISSE ================= -->
 <section class="sheet" id="bilan" aria-label="Caisse et bilan">
   <div class="poignee"></div>
@@ -308,6 +339,7 @@
   <div id="gpsDiag"></div>
 </div>
 
+<div id="modeZone">✏️ Fais glisser ton doigt autour de la zone</div>
 <div id="toast"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -331,7 +363,7 @@ const firebaseConfig = {
 
 /* Version de l'appli : à changer à chaque publication. Les téléphones comparent
    avec la version en ligne et se mettent à jour tout seuls. */
-const VERSION = "2026.11.27-9";
+const VERSION = "2026.12.02-1";
 
 /* Nom de la collection Firestore. Change-le chaque année (ex : "tournee_2027")
    pour repartir d'une carte vierge sans effacer l'historique. */
@@ -359,6 +391,9 @@ const LS_NOM = "cal_pompier", LS_DATA = "cal_maisons_" + COLLECTION, LS_FILTRE =
 
 let pompier = lsGet(LS_NOM) || "";
 let maisons = {};            // id -> données
+let zones = {};              // id -> { type: "zone", statut, pts: [lat,lng,lat,lng…], note… }
+let calquesZones = {};       // id -> L.Polygon
+let ignorerClicJusqua = 0;   // après un appui long, on ignore le « clic » qui suit
 let marqueurs = {};          // id -> L.Marker
 let filtreRepasses = lsGet(LS_FILTRE) === "1";
 let edition = null;          // { id, lat, lng, nouveau: bool }
@@ -392,10 +427,11 @@ function nouvelId() { return Date.now().toString(36) + Math.random().toString(36
 async function initStockage() {
   if (!MODE_FIREBASE) {
     setSync("local", "Mode local (Firebase non configuré)");
-    try { maisons = JSON.parse(lsGet(LS_DATA) || "{}"); } catch { maisons = {}; }
+    try { for (const [id, d] of Object.entries(JSON.parse(lsGet(LS_DATA) || "{}"))) ranger(id, d); } catch {}
+    const ecrire = () => lsSet(LS_DATA, JSON.stringify({ ...maisons, ...zones }));
     store = {
-      save: (id, d) => { maisons[id] = d; lsSet(LS_DATA, JSON.stringify(maisons)); rafraichir(); },
-      remove: id => { delete maisons[id]; lsSet(LS_DATA, JSON.stringify(maisons)); rafraichir(); }
+      save: (id, d) => { ranger(id, d); ecrire(); rafraichir(); },
+      remove: id => { ranger(id, null); ecrire(); rafraichir(); }
     };
     rafraichir();
     return;
@@ -427,11 +463,11 @@ async function initStockage() {
   let derniereSync = 0;
   try {
     const c = JSON.parse(lsGet(LS_SYNC) || "null");
-    if (c) { maisons = c.maisons || {}; derniereSync = c.srv || 0; }
+    if (c) { maisons = c.maisons || {}; zones = c.zones || {}; derniereSync = c.srv || 0; }
   } catch {}
   rafraichir();
   let tSave;
-  const sauverCache = () => { clearTimeout(tSave); tSave = setTimeout(() => lsSet(LS_SYNC, JSON.stringify({ srv: derniereSync, maisons })), 500); };
+  const sauverCache = () => { clearTimeout(tSave); tSave = setTimeout(() => lsSet(LS_SYNC, JSON.stringify({ srv: derniereSync, maisons, zones })), 500); };
 
   store = {
     save: (id, d) => fs.setDoc(fs.doc(col, id), { ...d, srv: fs.serverTimestamp() })
@@ -451,8 +487,7 @@ async function initStockage() {
       for (const ch of snap.docChanges()) {
         const d = ch.doc.data({ serverTimestamps: "estimate" });
         if (!ch.doc.metadata.hasPendingWrites && d.srv) derniereSync = Math.max(derniereSync, d.srv.toMillis());
-        if (d.supprime || ch.type === "removed") delete maisons[ch.doc.id];
-        else maisons[ch.doc.id] = { ...d, srv: null };
+        ranger(ch.doc.id, (d.supprime || ch.type === "removed") ? null : { ...d, srv: null });
       }
       rafraichir();
       sauverCache();
@@ -466,6 +501,13 @@ async function initStockage() {
     console.error(e); setSync("err", "Connexion anonyme refusée");
     toast("⚠ Active la connexion « Anonyme » dans Firebase Authentication");
   });
+}
+
+/* Range un document reçu : zone coloriée ou maison (null = supprimé) */
+function ranger(id, d) {
+  delete maisons[id]; delete zones[id];
+  if (!d) return;
+  if (d.type === "zone") zones[id] = d; else maisons[id] = d;
 }
 
 function setSync(etat, titre) { const s = $("#sync"); s.className = etat; s.title = titre; }
@@ -483,10 +525,37 @@ const map = L.map("map", { zoomControl: false, tap: true });
 })();
 map.on("moveend", () => { const c = map.getCenter(); lsSet("cal_vue", JSON.stringify({ lat: c.lat, lng: c.lng, z: map.getZoom() })); });
 L.control.zoom({ position: "topleft" }).addTo(map);
-L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 19, subdomains: "abc",
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-}).addTo(map);
+/* FONDS DE CARTE (bouton « calques » en haut à gauche)
+   - OpenStreetMap : léger, mais il manque parfois des petits chemins.
+   - Plan IGN : la carte officielle, souvent plus complète en campagne.
+   - Photo aérienne IGN : on voit VRAIMENT chaque maison et chaque chemin.
+   - Par-dessus : cadastre (contour de chaque maison) et noms des rues.
+   Tout est gratuit, sans clé. On peut zoomer au-delà du 19 (image agrandie). */
+const IGN = (couche, format, style = "normal") => L.tileLayer(
+  `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${couche}&STYLE=${encodeURIComponent(style)}` +
+  `&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=${format}`,
+  { maxZoom: 21, maxNativeZoom: 19, attribution: '&copy; <a href="https://www.ign.fr">IGN</a>' });
+const FONDS = {
+  "🗺️ Plan (OpenStreetMap)": L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 21, maxNativeZoom: 19, subdomains: "abc",
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }),
+  "🧭 Plan IGN": IGN("GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2", "image/png"),
+  "🛰️ Photo aérienne": IGN("ORTHOIMAGERY.ORTHOPHOTOS", "image/jpeg")
+};
+const SUPERPOSES = {
+  "🏠 Cadastre (contours des maisons – n° violets = parcelles, pas les adresses)": IGN("CADASTRALPARCELS.PARCELLAIRE_EXPRESS", "image/png", "PCI vecteur"),
+  "🏷️ Noms des rues (sur la photo)": IGN("GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2", "image/png").setOpacity(.45)
+};
+map.setMaxZoom(21);
+{
+  const f = lsGet("cal_fond"); (FONDS[f] || FONDS["🗺️ Plan (OpenStreetMap)"]).addTo(map);
+  let s = []; try { s = JSON.parse(lsGet("cal_superposes") || "[]"); } catch {}
+  for (const n of s) SUPERPOSES[n]?.addTo(map);
+}
+L.control.layers(FONDS, SUPERPOSES, { position: "topleft" }).addTo(map);
+map.on("baselayerchange", e => lsSet("cal_fond", e.name));
+map.on("overlayadd overlayremove", () =>
+  lsSet("cal_superposes", JSON.stringify(Object.keys(SUPERPOSES).filter(n => map.hasLayer(SUPERPOSES[n])))));
 
 function icone(m) {
   const st = m.statut || "nouveau";
@@ -512,6 +581,7 @@ function rafraichir() {
   for (const id of Object.keys(marqueurs)) {
     if (!maisons[id]) { map.removeLayer(marqueurs[id]); delete marqueurs[id]; }
   }
+  dessinerZones();
   majCompteurs();
   if ($("#bilan").classList.contains("ouvert")) rendreBilan();
   if ($("#modalNom").classList.contains("ouvert")) rendreNoms();
@@ -524,11 +594,13 @@ function majCompteurs() {
   $("#compteurs").innerHTML =
     `<div><i style="background:var(--vert)"></i>${n("vendu")} vendus · ${cal} cal.</div>
      <div><i style="background:var(--orange)"></i>${n("absent")} à repasser</div>
-     <div><i style="background:var(--refus)"></i>${n("refus")} refus</div>`;
+     <div><i style="background:var(--refus)"></i>${n("refus")} refus</div>` +
+    (Object.keys(zones).length ? `<div><i style="background:var(--vert);border-radius:2px"></i>${Object.values(zones).filter(z => z.statut === "faite").length} zone(s) faite(s)</div>` : "");
 }
 
 /* Appui sur la carte => nouvelle maison */
 map.on("click", e => {
+  if (Date.now() < ignorerClicJusqua) return;   // fin d'un appui long (zone)
   if (!pompier) return demanderNom();
   ouvrirFiche(null, e.latlng);
 });
@@ -748,18 +820,25 @@ map.on("dragstart", () => { if (suivre) { suivre = false; $("#btnGPS").classList
 /* ==========================================================================
    6) ADRESSE AUTOMATIQUE (API Adresse – gouvernement)
    ========================================================================== */
+/* Renvoie les adresses les plus proches (la 1re = la plus proche). Le point
+   « officiel » d'une adresse est souvent sur la boîte aux lettres ou au milieu de
+   la parcelle : on propose donc aussi les numéros voisins, à choisir d'un appui. */
 async function adresseInverse(lat, lng) {
   const urls = [
-    `https://api-adresse.data.gouv.fr/reverse/?lon=${lng}&lat=${lat}&limit=1`,
-    `https://data.geopf.fr/geocodage/reverse?lon=${lng}&lat=${lat}&limit=1` // secours (nouvelle adresse de l'API)
+    `https://data.geopf.fr/geocodage/reverse?lon=${lng}&lat=${lat}&limit=8&index=address`,
+    `https://api-adresse.data.gouv.fr/reverse/?lon=${lng}&lat=${lat}&limit=8` // secours (ancienne adresse de l'API)
   ];
   for (const u of urls) {
     try {
       const r = await fetch(u);
       if (!r.ok) continue;
       const j = await r.json();
-      const p = j.features?.[0]?.properties;
-      if (p) return { numero: p.housenumber || "", rue: p.street || p.name || "", ville: p.city || "", distance: p.distance };
+      const vus = new Set();
+      const l = (j.features || []).map(f => f.properties).map(p => ({
+        numero: p.housenumber || "", rue: p.street || p.name || "", ville: p.city || "", distance: p.distance
+      })).filter(a => { const k = a.numero + "|" + a.rue; if (vus.has(k)) return false; vus.add(k); return true; })
+        .sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0));
+      if (l.length) return l;
     } catch {}
   }
   return null;
@@ -785,6 +864,7 @@ function ouvrirFiche(id, latlng) {
   $("#note").value = m?.note || "";
   $("#montantAutre").value = (m?.montant && ![5, 10, 15, 20].includes(m.montant)) ? m.montant : "";
   $("#adrEtat").textContent = "";
+  $("#adrProches").innerHTML = "";
   $("#btnSuppr").style.display = m ? "" : "none";
 
   // Historique
@@ -798,13 +878,25 @@ function ouvrirFiche(id, latlng) {
     tempMarker = L.marker([latlng.lat, latlng.lng], { icon: icone({ statut: "nouveau" }) }).addTo(map);
     $("#adrEtat").textContent = "🔎 Recherche de l'adresse…";
     const idDemande = edition.id;
-    adresseInverse(latlng.lat, latlng.lng).then(a => {
+    adresseInverse(latlng.lat, latlng.lng).then(liste => {
       if (!edition || edition.id !== idDemande) return;
-      if (!a) { $("#adrEtat").textContent = "Adresse introuvable – saisis-la à la main"; return; }
+      if (!liste) { $("#adrEtat").textContent = "Adresse introuvable – saisis-la à la main"; return; }
+      const a = liste.find(x => x.numero) || liste[0];
       edition.ville = a.ville;
       if (!$("#adrNum").value) $("#adrNum").value = a.numero;
       if (!$("#adrRue").value) $("#adrRue").value = a.rue;
-      $("#adrEtat").textContent = `📍 ${a.ville}${a.distance != null ? " · à " + Math.round(a.distance) + " m" : ""}${a.numero ? "" : " · numéro non trouvé"}`;
+      $("#adrEtat").textContent = `📍 ${a.ville}${a.distance != null ? " · à " + Math.round(a.distance) + " m" : ""}${a.numero ? "" : " · numéro non trouvé"}` +
+        (liste.length > 1 ? " · pas le bon ? touche le vrai numéro :" : "");
+      const autres = (liste.some(x => x.numero) ? liste.filter(x => x.numero) : liste).slice(0, 6);
+      if (autres.length < 2) return;
+      $("#adrProches").innerHTML = autres.map((x, i) =>
+        `<button class="chip${x === a ? " choisi" : ""}" data-i="${i}">${esc(x.numero ? x.numero + " " : "")}${esc(x.rue)}` +
+        `${x.distance != null ? ` <small>${Math.round(x.distance)} m</small>` : ""}</button>`).join("");
+      $$("#adrProches [data-i]").forEach(b => b.onclick = () => {
+        const x = autres[Number(b.dataset.i)];
+        vibrer(); $("#adrNum").value = x.numero; $("#adrRue").value = x.rue; edition.ville = x.ville || edition.ville;
+        $$("#adrProches .chip").forEach(c => c.classList.toggle("choisi", c === b));
+      });
     });
   }
   majFiche();
@@ -860,7 +952,7 @@ $$(".chip").forEach(b => b.onclick = () => {
   if (!n.value.includes(t)) n.value = n.value ? n.value + " · " + t : t;
 });
 $("#btnAnnuler").onclick = fermerFiche;
-$("#voile").onclick = () => { fermerFiche(); fermerBilan(); $("#secteurs").classList.remove("ouvert"); };
+$("#voile").onclick = () => { fermerFiche(); fermerBilan(); fermerZone(); $("#secteurs").classList.remove("ouvert"); };
 
 $("#btnEnregistrer").onclick = () => {
   if (!edition || !choix.statut) return;
@@ -912,6 +1004,180 @@ $("#btnSuppr").onclick = () => {
   store.remove(edition.id);
   toast("Maison supprimée");
   fermerFiche();
+};
+
+/* ==========================================================================
+   7 bis) ZONES COLORIÉES (appui long)
+   --------------------------------------------------------------------------
+   - Rester appuyé ~½ seconde sur la carte (sans bouger), puis faire glisser
+     le doigt autour du quartier / lotissement / chemin => zone verte.
+   - Appui long SANS glisser sur une zone existante => la modifier / supprimer.
+   Les zones sont enregistrées dans la même collection (type: "zone"), donc
+   partagées avec tous les téléphones sans changer les règles Firebase.
+   ========================================================================== */
+const COULEUR_ZONE = { faite: "#1e9e4a", repasser: "#f08c00" };
+let zoneEdition = null;   // { id, pts, nouveau }
+let zoneChoix = "faite";
+
+function ptsVersLatLngs(pts) { const l = []; for (let i = 0; i + 1 < pts.length; i += 2) l.push([pts[i], pts[i + 1]]); return l; }
+
+function dessinerZones() {
+  for (const [id, z] of Object.entries(zones)) {
+    const montrer = !filtreRepasses || z.statut === "repasser";
+    if (!montrer) { if (calquesZones[id]) { map.removeLayer(calquesZones[id]); delete calquesZones[id]; } continue; }
+    const c = COULEUR_ZONE[z.statut] || COULEUR_ZONE.faite;
+    const style = { color: c, fillColor: c, weight: 2, fillOpacity: .3, interactive: false };
+    if (!calquesZones[id]) calquesZones[id] = L.polygon(ptsVersLatLngs(z.pts || []), style).addTo(map);
+    else calquesZones[id].setLatLngs(ptsVersLatLngs(z.pts || [])).setStyle(style);
+  }
+  for (const id of Object.keys(calquesZones)) {
+    if (!zones[id]) { map.removeLayer(calquesZones[id]); delete calquesZones[id]; }
+  }
+}
+
+/* Point dans polygone (en coordonnées écran, suffisant à cette échelle) */
+function dansPolygone(p, poly) {
+  let dedans = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) dedans = !dedans;
+  }
+  return dedans;
+}
+function zoneSous(pt) {
+  const ids = Object.keys(calquesZones).filter(id =>
+    dansPolygone(pt, ptsVersLatLngs(zones[id].pts).map(ll => map.latLngToContainerPoint(ll))));
+  return ids.pop() || null;   // la plus récente / au-dessus
+}
+
+/* --- Détection de l'appui long + tracé au doigt --- */
+(() => {
+  const el = map.getContainer();
+  const DELAI = 550, TOLERANCE = 12;
+  let timer = null, depart = null, idPointeur = null;
+  const actifs = new Set();   // doigts posés
+  let dessin = null;   // { pts: [L.Point écran], ligne: L.Polyline }
+
+  const annuler = () => { clearTimeout(timer); timer = null; };
+  const pos = e => { const r = el.getBoundingClientRect(); return L.point(e.clientX - r.left, e.clientY - r.top); };
+  const surCarte = e => !e.target.closest(".leaflet-control, .leaflet-marker-icon, .leaflet-popup");
+
+  el.addEventListener("pointerdown", e => {
+    actifs.add(e.pointerId);
+    if (actifs.size > 1 || dessin) { annuler(); return; }    // pincer pour zoomer : pas de zone
+    if (!surCarte(e) || (e.pointerType === "mouse" && e.button !== 0)) return;
+    depart = pos(e); idPointeur = e.pointerId;
+    timer = setTimeout(() => {
+      timer = null;
+      if (!pompier) { demanderNom(); return; }
+      vibrer(50);
+      map.dragging.disable(); map.touchZoom.disable(); map.doubleClickZoom.disable();
+      dessin = { pts: [depart], ligne: L.polyline([map.containerPointToLatLng(depart)],
+        { color: COULEUR_ZONE.faite, weight: 4, dashArray: "6 6", interactive: false }).addTo(map) };
+      $("#modeZone").classList.add("vu");
+    }, DELAI);
+  }, true);
+
+  el.addEventListener("pointermove", e => {
+    if (e.pointerId !== idPointeur) return;
+    const p = pos(e);
+    if (timer && p.distanceTo(depart) > TOLERANCE) annuler();
+    if (!dessin) return;
+    e.stopPropagation(); e.preventDefault();
+    if (p.distanceTo(dessin.pts[dessin.pts.length - 1]) < 6) return;
+    dessin.pts.push(p);
+    dessin.ligne.addLatLng(map.containerPointToLatLng(p));
+  }, true);
+
+  const fin = e => {
+    actifs.delete(e.pointerId);
+    if (e.pointerId !== idPointeur) return;
+    annuler(); idPointeur = null;
+    if (!dessin) return;
+    const d = dessin; dessin = null;
+    map.removeLayer(d.ligne);
+    $("#modeZone").classList.remove("vu");
+    map.dragging.enable(); map.touchZoom.enable(); map.doubleClickZoom.enable();
+    ignorerClicJusqua = Date.now() + 500;
+    if (e.type === "pointercancel") return;
+
+    // Surface en pixels² (formule du lacet) pour savoir si on a vraiment tracé
+    let aire = 0;
+    for (let i = 0, j = d.pts.length - 1; i < d.pts.length; j = i++) aire += (d.pts[j].x + d.pts[i].x) * (d.pts[j].y - d.pts[i].y);
+    aire = Math.abs(aire / 2);
+    if (d.pts.length < 4 || aire < 900) {
+      const id = zoneSous(d.pts[0]);
+      if (id) ouvrirZone(id);
+      else toast("✏️ Reste appuyé, puis fais glisser ton doigt autour de la zone");
+      return;
+    }
+    // Simplification : on garde au plus ~150 points
+    const pas = Math.max(1, Math.ceil(d.pts.length / 150));
+    const pts = [];
+    d.pts.filter((_, i) => i % pas === 0).forEach(p => {
+      const ll = map.containerPointToLatLng(p);
+      pts.push(Math.round(ll.lat * 1e6) / 1e6, Math.round(ll.lng * 1e6) / 1e6);
+    });
+    ouvrirZone(null, pts);
+  };
+  // Sur window : on voit aussi le doigt / la souris relâché hors de la carte.
+  // (Pas de stopPropagation ici : Leaflet doit voir le relâchement.)
+  window.addEventListener("pointerup", fin, true);
+  window.addEventListener("pointercancel", fin, true);
+  // Menu « clic droit / appui long » du navigateur : jamais sur la carte
+  el.addEventListener("contextmenu", e => e.preventDefault());
+})();
+
+let zoneApercu = null;
+function ouvrirZone(id, pts) {
+  const z = id ? zones[id] : null;
+  zoneEdition = z ? { id, pts: z.pts, nouveau: false } : { id: nouvelId(), pts, nouveau: true };
+  zoneChoix = z?.statut || "faite";
+  $("#zoneTitre").textContent = z ? "Modifier la zone" : "Nouvelle zone";
+  $("#zoneInfo").textContent = z ? "" : "Toutes les maisons de cette zone seront marquées comme faites.";
+  $("#zoneNote").value = z?.note || "";
+  $("#btnZoneSuppr").style.display = z ? "" : "none";
+  const h = [];
+  if (z?.creePar) h.push(`Coloriée par ${esc(z.creePar)} ${heure(z.creeLe)}`);
+  if (z?.majPar && z.majLe !== z.creeLe) h.push(`Dernière modif : ${esc(z.majPar)} ${heure(z.majLe)}`);
+  $("#zoneHisto").innerHTML = h.join("<br>");
+  if (zoneApercu) map.removeLayer(zoneApercu);
+  zoneApercu = L.polygon(ptsVersLatLngs(zoneEdition.pts), { weight: 4, fillOpacity: .35, interactive: false }).addTo(map);
+  majZone();
+  $("#voile").classList.add("ouvert");
+  $("#ficheZone").classList.add("ouvert");
+}
+function majZone() {
+  $$("[data-zone]").forEach(b => b.classList.toggle("choisi", b.dataset.zone === zoneChoix));
+  const c = COULEUR_ZONE[zoneChoix];
+  zoneApercu?.setStyle({ color: c, fillColor: c });
+}
+function fermerZone() {
+  $("#ficheZone").classList.remove("ouvert");
+  $("#voile").classList.remove("ouvert");
+  if (zoneApercu) { map.removeLayer(zoneApercu); zoneApercu = null; }
+  zoneEdition = null;
+}
+$$("[data-zone]").forEach(b => b.onclick = () => { vibrer(); zoneChoix = b.dataset.zone; majZone(); });
+$("#btnZoneAnnuler").onclick = fermerZone;
+$("#btnZoneOk").onclick = () => {
+  if (!zoneEdition) return;
+  const ancien = zones[zoneEdition.id] || {};
+  const now = Date.now();
+  store.save(zoneEdition.id, {
+    ...ancien, type: "zone", statut: zoneChoix, pts: zoneEdition.pts, note: $("#zoneNote").value.trim(),
+    creePar: ancien.creePar || pompier, creeLe: ancien.creeLe || now, majPar: pompier, majLe: now
+  });
+  vibrer(60);
+  toast(zoneChoix === "faite" ? "✅ Zone faite enregistrée" : "🔁 Zone à repasser enregistrée");
+  fermerZone();
+};
+$("#btnZoneSuppr").onclick = () => {
+  if (!zoneEdition || zoneEdition.nouveau) return;
+  if (!confirm("Supprimer cette zone ?")) return;
+  store.remove(zoneEdition.id);
+  toast("Zone supprimée");
+  fermerZone();
 };
 
 /* ==========================================================================
