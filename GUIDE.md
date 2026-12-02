@@ -85,9 +85,8 @@ const firebaseConfig = {
 | Ajouter une maison | Toucher la maison sur la carte (zoomer au max pour voir les numéros) |
 | Modifier / repasser | Toucher le marqueur existant |
 | Mauvais numéro proposé | Sous l'adresse, toucher le bon numéro parmi les adresses voisines (ou le taper) |
-| Colorier une zone faite | **Rester appuyé** ½ seconde sur la carte, puis **faire glisser le doigt** autour du quartier / chemin → « Faite » (vert) ou « À repasser » (orange) |
-| Modifier / supprimer une zone | Rester appuyé sur la zone **sans bouger** |
-| Changer de fond de carte | Bouton calques (sous le −) : Plan OpenStreetMap, Plan IGN, **Photo aérienne** (on voit tous les petits chemins), + cadastre / noms des rues par-dessus |
+| Colorier une zone | **Rester appuyé** ½ seconde sur la carte (1er coin), puis **toucher les autres coins** un par un → ✔ Terminer → « Faite » (vert) ou « À repasser » (orange). ↩ Retour enlève le dernier coin, on peut faire glisser un coin pour l'ajuster |
+| Modifier / supprimer une zone | Rester appuyé sur la zone → ✏️ Modifier la forme, changer la couleur, ou 🗑 Supprimer |
 | Aller à une commune | 🗺️ → Pauillac, Le Pouyalet, St-Estèphe, St-Seurin, Cissac, St-Sauveur, St-Julien, ou tout le secteur |
 | Me localiser / suivre | 📍 (bouton bleu = suivi actif) |
 | Voir les repasses | 🔁 Repasses |
@@ -101,7 +100,7 @@ const firebaseConfig = {
 ## Consommation de données
 
 - **Fond de carte** : chargé au fur et à mesure (~20–40 Ko par carré de carte), puis gardé en cache par le navigateur. Compter **5 à 15 Mo par téléphone et par demi-journée** de tournée, beaucoup moins les jours suivants dans les mêmes rues.
-- **Photo aérienne** : environ 2 à 3 fois plus lourde que le plan. À utiliser en Wi-Fi ou là où le plan ne suffit pas.
+- **Fond de carte = photo aérienne IGN** : environ 2 à 3 fois plus lourde qu'un plan classique. Compter plutôt **15 à 40 Mo par téléphone et par demi-journée**, beaucoup moins les jours suivants dans les mêmes rues (cache).
 - **Maisons (Firebase)** : ~0,5 Ko par maison. Même 5 000 maisons = 2,5 Mo au total. Chaque téléphone télécharge une maison **une seule fois**, puis uniquement les modifications.
 - **Quota gratuit Firebase** (50 000 lectures / 20 000 écritures par jour) : largement suffisant pour plusieurs binômes grâce à la synchro incrémentale. En cas de dépassement, rien n'est facturé : la synchro reprend le lendemain.
 
