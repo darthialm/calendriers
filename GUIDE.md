@@ -85,8 +85,9 @@ const firebaseConfig = {
 | Ajouter une maison | Toucher la maison sur la carte (zoomer au max pour voir les numéros) |
 | Modifier / repasser | Toucher le marqueur existant |
 | Mauvais numéro proposé | Sous l'adresse, toucher le bon numéro parmi les adresses voisines (ou le taper) |
-| Colorier une zone | Bouton **🖍️ Zone** (ou appui long sur la carte), puis **toucher les coins** un par un → ✔ Terminer → choisir 🔴 **Jamais passé**, 🟠 **Passé, rien vendu** ou 🟢 **Vendu**. Dans la zone, les maisons de la **même couleur** disparaissent (la zone suffit), les autres restent en **petit point**. Une maison masquée s'ouvre toujours en touchant sa place. ↩ Retour enlève le dernier coin, on peut faire glisser un coin pour l'ajuster |
-| Modifier / supprimer une zone | Rester appuyé sur la zone → ✏️ Modifier la forme, changer la couleur, ou 🗑 Supprimer |
+| Colorier une zone | Bouton **🖍️ Zone** (ou appui long sur la carte), puis **toucher les coins** un par un → ✔ Terminer → 🟢 **Vendu**, 🟠 **À repasser** ou 🔴 **Jamais passé**. Dans la zone, seules les maisons d'une autre couleur restent visibles (petit point) ; les refus sont masqués. Une maison masquée s'ouvre en touchant sa place |
+| Repasser une zone orange | Toucher la **pastille au centre** de la zone → **🔁 J'ai repassé** (passage 2, 3…) |
+| Modifier / supprimer une zone | Toucher la pastille au centre de la zone → ✏️ Modifier la forme, changer la couleur, ou 🗑 Supprimer |
 | Aller à une commune | 🗺️ → Pauillac, Le Pouyalet, St-Estèphe, St-Seurin, Cissac, St-Sauveur, St-Julien, ou tout le secteur |
 | Me localiser / suivre | 📍 (bouton bleu = suivi actif) |
 | Voir les repasses | 🔁 Repasses |
