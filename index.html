@@ -43,8 +43,8 @@
   #map { position: fixed; inset: 0; z-index: 1; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   #adrProches:empty { display: none; }
   #adrProches .chip.choisi { background: var(--vert); border-color: var(--vert); color: #fff; }
-  .statuts.deux { grid-template-columns: repeat(2, 1fr); }
-  .statut.faite { background: var(--vert); } .statut.repasser { background: var(--orange); }
+  .statut.zjamais { background: var(--refus); } .statut.zpasse { background: var(--orange); } .statut.zvendu { background: var(--vert); }
+  #btnZone.actif { background: var(--vert); color: #fff; }
   #barreZone { position: fixed; left: 8px; right: 8px; bottom: calc(var(--safe-bot) + 10px); z-index: 1002;
     background: #fff; border-radius: 16px; box-shadow: 0 3px 14px rgba(0,0,0,.35); padding: 10px; display: none; }
   body.trace #barreZone { display: block; }
@@ -196,7 +196,7 @@
 </header>
 
 <div id="map"></div>
-<div id="aide">Touche une maison pour l'ajouter · appui long = colorier une zone</div>
+<div id="aide">Touche une maison pour l'ajouter · 🖍️ Zone pour colorier un quartier</div>
 <div id="bandeauGPS">
   <span>📍 Position non autorisée</span>
   <button id="bandeauAide">Activer</button>
@@ -207,6 +207,7 @@
 <div id="compteurs"></div>
 <div id="fabs">
   <button class="fab rond" id="btnSecteur" aria-label="Aller à une commune">🗺️</button>
+  <button class="fab" id="btnZone">🖍️ Zone</button>
   <button class="fab" id="btnFiltre">🔁 Repasses</button>
   <button class="fab rond" id="btnGPS" aria-label="Me localiser">📍</button>
   <button class="fab" id="btnCaisse">💶 Caisse</button>
@@ -289,9 +290,10 @@
   <h2 id="zoneTitre">Nouvelle zone</h2>
   <div class="info" id="zoneInfo" style="margin-top:0;color:var(--gris)"></div>
   <label class="petit">Cette zone est…</label>
-  <div class="statuts deux">
-    <button class="statut faite" data-zone="faite"><span class="ico">✅</span>Faite</button>
-    <button class="statut repasser" data-zone="repasser"><span class="ico">🔁</span>À repasser</button>
+  <div class="statuts">
+    <button class="statut zjamais" data-zone="jamais"><span class="ico">🔴</span>Jamais passé</button>
+    <button class="statut zpasse" data-zone="passe"><span class="ico">🟠</span>Passé,<br>rien vendu</button>
+    <button class="statut zvendu" data-zone="vendu"><span class="ico">🟢</span>Vendu</button>
   </div>
   <label class="petit">Note (optionnel)</label>
   <input class="champ" id="zoneNote" placeholder="ex : lotissement des Vignes, personne le matin…">
@@ -377,7 +379,7 @@ const firebaseConfig = {
 
 /* Version de l'appli : à changer à chaque publication. Les téléphones comparent
    avec la version en ligne et se mettent à jour tout seuls. */
-const VERSION = "2026.12.02-2";
+const VERSION = "2026.12.02-3";
 
 /* Nom de la collection Firestore. Change-le chaque année (ex : "tournee_2027")
    pour repartir d'une carte vierge sans effacer l'historique. */
@@ -581,10 +583,11 @@ function majCompteurs() {
   const n = s => l.filter(m => m.statut === s).length;
   const cal = l.filter(m => m.statut === "vendu").reduce((a, m) => a + (Number(m.qte) || 1), 0);
   $("#compteurs").innerHTML =
-    `<div><i style="background:var(--vert)"></i>${n("vendu")} vendus · ${cal} cal.</div>
+    `<div><i style="background:var(--vert)"></i>${cal} calendrier${cal > 1 ? "s" : ""} · ${n("vendu")} maison${n("vendu") > 1 ? "s" : ""}</div>
      <div><i style="background:var(--orange)"></i>${n("absent")} à repasser</div>
      <div><i style="background:var(--refus)"></i>${n("refus")} refus</div>` +
-    (Object.keys(zones).length ? `<div><i style="background:var(--vert);border-radius:2px"></i>${Object.values(zones).filter(z => z.statut === "faite").length} zone(s) faite(s)</div>` : "");
+    (Object.keys(zones).length ? `<div>▢ Zones : ${["vendu", "passe", "jamais"].map(st =>
+      `<i style="background:${COULEUR_ZONE[st]};border-radius:2px;margin-left:6px"></i>${Object.values(zones).filter(z => statutZone(z) === st).length}`).join("")}</div>` : "");
 }
 
 /* Appui sur la carte => nouvelle maison */
@@ -1008,9 +1011,12 @@ $("#btnSuppr").onclick = () => {
    Les zones sont enregistrées dans la même collection (type: "zone"), donc
    partagées avec tous les téléphones sans changer les règles Firebase.
    ========================================================================== */
-const COULEUR_ZONE = { faite: "#1e9e4a", repasser: "#f08c00" };
+/* Rouge = jamais passé · Orange = passé mais rien vendu · Vert = vendu */
+const COULEUR_ZONE = { jamais: "#d62828", passe: "#f08c00", vendu: "#1e9e4a" };
+/* Anciennes zones (« faite » / « repasser ») => nouvelles couleurs */
+function statutZone(z) { return { faite: "vendu", repasser: "passe" }[z.statut] || z.statut || "vendu"; }
 let zoneEdition = null;   // { id, pts, nouveau }
-let zoneChoix = "faite";
+let zoneChoix = "vendu";
 let trace = null;         // tracé en cours : { id, nouveau, coins: [L.LatLng], marqueurs, poly }
 
 function ptsVersLatLngs(pts) { const l = []; for (let i = 0; i + 1 < pts.length; i += 2) l.push(L.latLng(pts[i], pts[i + 1])); return l; }
@@ -1018,9 +1024,9 @@ function latLngsVersPts(l) { const p = []; for (const ll of l) p.push(Math.round
 
 function dessinerZones() {
   for (const [id, z] of Object.entries(zones)) {
-    const montrer = (!filtreRepasses || z.statut === "repasser") && !(trace && trace.id === id);
+    const montrer = (!filtreRepasses || statutZone(z) !== "vendu") && !(trace && trace.id === id);
     if (!montrer) { if (calquesZones[id]) { map.removeLayer(calquesZones[id]); delete calquesZones[id]; } continue; }
-    const c = COULEUR_ZONE[z.statut] || COULEUR_ZONE.faite;
+    const c = COULEUR_ZONE[statutZone(z)];
     const style = { color: c, fillColor: c, weight: 2, fillOpacity: .3, interactive: false };
     if (!calquesZones[id]) calquesZones[id] = L.polygon(ptsVersLatLngs(z.pts || []), style).addTo(map);
     else calquesZones[id].setLatLngs(ptsVersLatLngs(z.pts || [])).setStyle(style);
@@ -1045,12 +1051,21 @@ function zoneSous(pt) {
   return ids.pop() || null;   // la plus récente / au-dessus
 }
 
+/* Couleur proposée : vert s'il y a une vente dans la zone, orange s'il y a des
+   maisons notées mais aucune vente, rouge s'il n'y a encore rien. */
+function suggestionZone(pts) {
+  const poly = ptsVersLatLngs(pts).map(ll => L.point(ll.lng, ll.lat));
+  const dedans = Object.values(maisons).filter(m => dansPolygone(L.point(m.lng, m.lat), poly));
+  return dedans.some(m => m.statut === "vendu") ? "vendu" : dedans.length ? "passe" : "jamais";
+}
+
 /* --- Mode tracé : on touche les coins --- */
 function commencerTrace(id, coins) {
   if (trace) arreterTrace();
   trace = { id: id || nouvelId(), nouveau: !id, coins: [], marqueurs: [],
-    poly: L.polygon([], { color: COULEUR_ZONE.faite, fillColor: COULEUR_ZONE.faite, weight: 3, dashArray: "8 6", fillOpacity: .25, interactive: false }).addTo(map) };
+    poly: L.polygon([], { color: "#2563eb", fillColor: "#2563eb", weight: 3, dashArray: "8 6", fillOpacity: .25, interactive: false }).addTo(map) };
   document.body.classList.add("trace");
+  $("#btnZone").classList.add("actif");
   dessinerZones();
   for (const c of coins) ajouterCoin(c);
   majTrace();
@@ -1080,11 +1095,18 @@ function arreterTrace() {
   map.removeLayer(trace.poly);
   trace = null;
   document.body.classList.remove("trace");
+  $("#btnZone").classList.remove("actif");
   dessinerZones();
 }
 $("#zoneRetour").onclick = () => {
   if (!trace || !trace.coins.length) return;
   vibrer(); map.removeLayer(trace.marqueurs.pop()); trace.coins.pop(); majTrace();
+};
+$("#btnZone").onclick = () => {
+  vibrer();
+  if (!pompier) return demanderNom();
+  commencerTrace(null, []);
+  toast("Touche les coins de la zone, un par un");
 };
 $("#zoneStop").onclick = () => { vibrer(); arreterTrace(); toast("Zone annulée"); };
 $("#zoneFinir").onclick = () => {
@@ -1143,9 +1165,9 @@ let zoneApercu = null;
 function ouvrirZone(id, pts, idNouveau) {
   const z = id ? zones[id] : null;
   zoneEdition = { id: id || idNouveau || nouvelId(), pts: pts || z.pts, nouveau: !z };
-  zoneChoix = z?.statut || "faite";
+  zoneChoix = z ? statutZone(z) : suggestionZone(zoneEdition.pts);
   $("#zoneTitre").textContent = z ? "Modifier la zone" : "Nouvelle zone";
-  $("#zoneInfo").textContent = z ? "" : "Toutes les maisons de cette zone seront marquées comme faites.";
+  $("#zoneInfo").textContent = z ? "" : "Couleur proposée d'après les maisons déjà notées dans la zone : change-la si besoin.";
   $("#zoneNote").value = z?.note || "";
   $("#zoneOutils").style.display = "";
   $("#btnZoneSuppr").style.display = z ? "" : "none";
@@ -1189,7 +1211,7 @@ $("#btnZoneOk").onclick = () => {
     creePar: ancien.creePar || pompier, creeLe: ancien.creeLe || now, majPar: pompier, majLe: now
   });
   vibrer(60);
-  toast(zoneChoix === "faite" ? "✅ Zone faite enregistrée" : "🔁 Zone à repasser enregistrée");
+  toast({ vendu: "🟢 Zone « vendu » enregistrée", passe: "🟠 Zone « passé, rien vendu » enregistrée", jamais: "🔴 Zone « jamais passé » enregistrée" }[zoneChoix]);
   fermerZone();
 };
 $("#btnZoneSuppr").onclick = () => {

@@ -85,11 +85,12 @@ const firebaseConfig = {
 | Ajouter une maison | Toucher la maison sur la carte (zoomer au max pour voir les numéros) |
 | Modifier / repasser | Toucher le marqueur existant |
 | Mauvais numéro proposé | Sous l'adresse, toucher le bon numéro parmi les adresses voisines (ou le taper) |
-| Colorier une zone | **Rester appuyé** ½ seconde sur la carte (1er coin), puis **toucher les autres coins** un par un → ✔ Terminer → « Faite » (vert) ou « À repasser » (orange). ↩ Retour enlève le dernier coin, on peut faire glisser un coin pour l'ajuster |
+| Colorier une zone | Bouton **🖍️ Zone** (ou appui long sur la carte), puis **toucher les coins** un par un → ✔ Terminer → 🔴 **Jamais passé**, 🟠 **Passé, rien vendu** ou 🟢 **Vendu** (la couleur est proposée d'après les maisons déjà notées dedans). ↩ Retour enlève le dernier coin, on peut faire glisser un coin pour l'ajuster |
 | Modifier / supprimer une zone | Rester appuyé sur la zone → ✏️ Modifier la forme, changer la couleur, ou 🗑 Supprimer |
 | Aller à une commune | 🗺️ → Pauillac, Le Pouyalet, St-Estèphe, St-Seurin, Cissac, St-Sauveur, St-Julien, ou tout le secteur |
 | Me localiser / suivre | 📍 (bouton bleu = suivi actif) |
 | Voir les repasses | 🔁 Repasses |
+| Compteur en bas à gauche | « 6 calendriers · 5 maisons » : une maison peut prendre plusieurs calendriers |
 | Caisse | 💶 Caisse → total, par pompier, espèces / chèques, export CSV |
 | Changer de pompier | Toucher le prénom en haut à droite |
 
