@@ -43,7 +43,8 @@
   #map { position: fixed; inset: 0; z-index: 1; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   #adrProches:empty { display: none; }
   #adrProches .chip.choisi { background: var(--vert); border-color: var(--vert); color: #fff; }
-  .statut.zjamais { background: var(--refus); } .statut.zpasse { background: var(--orange); } .statut.zvendu { background: var(--vert); }
+  .statuts.deux { grid-template-columns: repeat(2, 1fr); }
+  .statut.zpasse { background: var(--orange); } .statut.zvendu { background: var(--vert); }
   #btnZone.actif { background: var(--vert); color: #fff; }
   #barreZone { position: fixed; left: 8px; right: 8px; bottom: calc(var(--safe-bot) + 10px); z-index: 1002;
     background: #fff; border-radius: 16px; box-shadow: 0 3px 14px rgba(0,0,0,.35); padding: 10px; display: none; }
@@ -79,9 +80,6 @@
     display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 800; font-size: 13px; }
   .pin.vendu { background: var(--vert); } .pin.absent { background: var(--orange); }
   .pin.refus { background: var(--refus); } .pin.nouveau { background: var(--gris); }
-  .cible { width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; }
-  .pin.mini { width: 14px; height: 14px; border-width: 2px; font-size: 0; }
-  .pin.zonepin { border-radius: 8px; border-style: dashed; }
   .moi { width: 20px; height: 20px; border-radius: 50%; background: #2563eb; border: 3px solid #fff;
     box-shadow: 0 0 0 6px rgba(37,99,235,.25); }
 
@@ -291,17 +289,16 @@
 <section class="sheet" id="ficheZone" aria-label="Zone">
   <div class="poignee"></div>
   <h2 id="zoneTitre">Nouvelle zone</h2>
-  <div class="info" id="zoneInfo" style="margin-top:0;color:var(--gris)"></div>
-  <label class="petit">Cette zone est…</label>
-  <div class="statuts">
-    <button class="statut zjamais" data-zone="jamais"><span class="ico">🔴</span>Jamais passé</button>
-    <button class="statut zpasse" data-zone="passe"><span class="ico">🟠</span>À repasser</button>
-    <button class="statut zvendu" data-zone="vendu"><span class="ico">🟢</span>Vendu</button>
+  <div class="statuts deux">
+    <button class="statut zvendu" data-zone="vendu"><span class="ico">✅</span>Fait / vendu</button>
+    <button class="statut zpasse" data-zone="passe"><span class="ico">🔁</span>À repasser</button>
   </div>
   <div class="bloc" id="zoneBlocPassage">
+    <label class="petit">Passage n°</label>
+    <div class="qte"><button id="zPassMoins">−</button><output id="zPass">1</output><button id="zPassPlus">+</button></div>
     <div class="info" id="zonePassage"></div>
-    <button class="btn principal" id="btnZoneRepasse" style="width:100%;margin-top:10px;background:var(--orange)"></button>
   </div>
+  <div class="info" id="zoneInfo" style="color:var(--gris);font-size:14px"></div>
   <label class="petit">Note (optionnel)</label>
   <input class="champ" id="zoneNote" placeholder="ex : lotissement des Vignes, personne le matin…">
   <div id="zoneHisto" class="info" style="color:var(--gris);font-size:13px"></div>
@@ -366,6 +363,8 @@
 <div id="toast"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<!-- Découpe de zones (une zone peinte par-dessus remplace l'ancienne à cet endroit) -->
+<script src="https://unpkg.com/polygon-clipping@0.15.7/dist/polygon-clipping.umd.min.js"></script>
 <script type="module">
 /* ==========================================================================
    1) CONFIGURATION FIREBASE
@@ -386,7 +385,7 @@ const firebaseConfig = {
 
 /* Version de l'appli : à changer à chaque publication. Les téléphones comparent
    avec la version en ligne et se mettent à jour tout seuls. */
-const VERSION = "2026.12.02-6";
+const VERSION = "2026.12.03-1";
 
 /* Nom de la collection Firestore. Change-le chaque année (ex : "tournee_2027")
    pour repartir d'une carte vierge sans effacer l'historique. */
@@ -416,7 +415,6 @@ let pompier = lsGet(LS_NOM) || "";
 let maisons = {};            // id -> données
 let zones = {};              // id -> { type: "zone", statut, pts: [lat,lng,lat,lng…], note… }
 let calquesZones = {};       // id -> L.Polygon
-let etiquettesZones = {};    // id -> L.Marker (pastille au centre, touchable)
 let ignorerClicJusqua = 0;   // après un appui long, on ignore le « clic » qui suit
 let marqueurs = {};          // id -> L.Marker
 let filtreRepasses = lsGet(LS_FILTRE) === "1";
@@ -556,39 +554,45 @@ L.tileLayer("https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0
   { maxZoom: 21, maxNativeZoom: 19, attribution: '&copy; <a href="https://www.ign.fr">IGN</a>' }).addTo(map);
 map.setMaxZoom(21);
 
-function icone(m, mini) {
+function icone(m) {
   const st = m.statut || "nouveau";
-  if (mini) return L.divIcon({ className: "", html: `<div class="cible"><div class="pin mini ${st}"></div></div>`, iconSize: [30, 30], iconAnchor: [15, 15] });
   const txt = st === "absent" ? (m.passages || 1) : st === "vendu" ? "€" : st === "refus" ? "✕" : "?";
   return L.divIcon({ className: "", html: `<div class="pin ${st}">${txt}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] });
 }
 
 function visible(m) { return !filtreRepasses || m.statut === "absent"; }
 
-/* Maisons et zones travaillent ensemble :
-   - maison DANS une zone de la même couleur (absent dans une zone orange,
-     vendu dans une zone verte) ou refus dans une zone => masquée ;
-   - maison dans une zone d'une autre couleur => petit point sans chiffre ;
-   - maison hors zone => pastille normale.
+/* MAISONS ET ZONES : UNE SEULE NOTATION
+   Une zone s'affiche exactement comme une maison (même pastille : « € » vert,
+   chiffre orange = n° de passage), posée au milieu d'une surface colorée.
+   Dans une zone, une maison n'est affichée que si elle apporte une info en plus :
+   - vente dans une zone verte, ou refus            => masquée (la zone suffit)
+   - absent dans une zone orange, passage <= zone   => masquée
+   - tout le reste (vente dans une zone orange, absent dans une zone verte,
+     maison repassée plus souvent que la zone)      => pastille normale.
    Une maison masquée reste modifiable : toucher sa place sur la carte. */
-const MEME_COULEUR = { passe: "absent", vendu: "vendu" };
 let maisonsMasquees = {};   // id -> maison masquée par une zone
 function zonesAffichees() {
   return Object.entries(zones).filter(([id, z]) => (!filtreRepasses || statutZone(z) !== "vendu") && !(trace && trace.id === id))
-    .map(([, z]) => ({ st: statutZone(z), poly: ptsVersLatLngs(z.pts || []).map(ll => L.point(ll.lng, ll.lat)) }))
-    .filter(z => z.poly.length >= 3);
+    .map(([id, z]) => ({ id, z, st: statutZone(z), geo: geoZone(z) })).filter(x => x.geo.length);
+}
+function masqueeParZone(m, zs) {
+  const z = zs.find(x => dansGeo(m.lng, m.lat, x.geo));
+  if (!z) return false;
+  if (m.statut === "refus") return true;
+  if (z.st === "vendu") return m.statut === "vendu";
+  if (z.st === "passe") return m.statut === "absent" && (m.passages || 1) <= (z.z.passages || 1);
+  return false;
 }
 function rafraichir() {
   const zs = zonesAffichees();
   maisonsMasquees = {};
   // Ajout / mise à jour
   for (const [id, m] of Object.entries(maisons)) {
-    const dans = zs.filter(z => dansPolygone(L.point(m.lng, m.lat), z.poly));
-    // Dans une zone, seuls comptent « vendu » et « à repasser » : les refus n'encombrent pas
-    const masquee = dans.length > 0 && (m.statut === "refus" || dans.some(z => MEME_COULEUR[z.st] === m.statut));
+    const masquee = masqueeParZone(m, zs);
     if (masquee) maisonsMasquees[id] = m;
     if (!visible(m) || masquee) { if (marqueurs[id]) { map.removeLayer(marqueurs[id]); delete marqueurs[id]; } continue; }
-    const ic = icone(m, dans.length > 0);
+    const ic = icone(m);
     if (!marqueurs[id]) {
       marqueurs[id] = L.marker([m.lat, m.lng], { icon: ic }).addTo(map)
         .on("click", e => { L.DomEvent.stopPropagation(e); if (trace) ajouterCoin(e.latlng); else ouvrirFiche(id); });
@@ -609,14 +613,14 @@ function rafraichir() {
 
 function majCompteurs() {
   const l = Object.values(maisons);
-  const n = s => l.filter(m => m.statut === s).length;
+  const n = st => l.filter(m => m.statut === st).length;
   const cal = l.filter(m => m.statut === "vendu").reduce((a, m) => a + (Number(m.qte) || 1), 0);
+  const zl = Object.values(zones), zf = zl.filter(z => statutZone(z) === "vendu").length, zr = zl.filter(z => statutZone(z) === "passe").length;
+  const pl = (k, mot) => `${k} ${mot}${k > 1 ? "s" : ""}`;
   $("#compteurs").innerHTML =
-    `<div><i style="background:var(--vert)"></i>${cal} calendrier${cal > 1 ? "s" : ""} · ${n("vendu")} maison${n("vendu") > 1 ? "s" : ""}</div>
-     <div><i style="background:var(--orange)"></i>${n("absent")} à repasser</div>
-     <div><i style="background:var(--refus)"></i>${n("refus")} refus</div>` +
-    (Object.keys(zones).length ? `<div>▢ Zones : ${["vendu", "passe", "jamais"].map(st =>
-      `<i style="background:${COULEUR_ZONE[st]};border-radius:2px;margin-left:6px"></i>${Object.values(zones).filter(z => statutZone(z) === st).length}`).join("")}</div>` : "");
+    `<div><i style="background:var(--vert)"></i>${pl(cal, "calendrier")} · ${pl(n("vendu"), "maison")}${zf ? ` · ${pl(zf, "zone")}` : ""}</div>
+     <div><i style="background:var(--orange)"></i>${n("absent")} à repasser${zr ? ` + ${pl(zr, "zone")}` : ""}</div>
+     <div><i style="background:var(--refus)"></i>${n("refus")} refus</div>`;
 }
 
 /* Appui sur la carte => nouvelle maison */
@@ -1037,64 +1041,138 @@ $("#btnSuppr").onclick = () => {
 /* ==========================================================================
    7 bis) ZONES COLORIÉES
    --------------------------------------------------------------------------
-   - Appui long (½ s) sur la carte => mode « zone » : on touche les COINS de
-     la zone un par un (traits droits). ↩ Retour enlève le dernier coin, on
-     peut faire glisser un coin pour l'ajuster, et la carte se déplace / zoome
-     normalement. ✔ Terminer => « Faite » (vert) ou « À repasser » (orange).
-   - Appui long sur une zone existante => modifier la forme, changer la
-     couleur ou supprimer.
-   Les zones sont enregistrées dans la même collection (type: "zone"), donc
-   partagées avec tous les téléphones sans changer les règles Firebase.
+   Pour aller vite dans une rue / un lotissement :
+   - 🖍️ Zone (ou appui long sur la carte), puis toucher les COINS un par un
+     (traits droits). ↩ Retour enlève le dernier coin, on peut faire glisser
+     un coin, la carte se déplace / zoome normalement. ✔ Terminer.
+   - Deux états, comme les maisons : ✅ Fait / vendu (vert), 🔁 À repasser
+     (orange, avec n° de passage).
+   - PEINTURE : une zone dessinée par-dessus une autre la REMPLACE à cet
+     endroit (l'ancienne est découpée). Le dernier passage gagne, donc jamais
+     deux couleurs superposées. Une zone orange dessinée sur une zone orange
+     propose directement le passage suivant.
+   - Toucher la pastille d'une zone => la modifier, la repasser, la supprimer.
+   Stockage : même collection que les maisons (type: "zone"). La forme est un
+   MultiPolygon GeoJSON ([lng, lat]) en texte dans "geo" (Firestore n'accepte
+   pas les tableaux imbriqués). Anciennes zones : liste "pts" [lat,lng,…].
    ========================================================================== */
-/* Rouge = jamais passé · Orange = passé mais rien vendu · Vert = vendu */
-const COULEUR_ZONE = { jamais: "#d62828", passe: "#f08c00", vendu: "#1e9e4a" };
-/* Anciennes zones (« faite » / « repasser ») => nouvelles couleurs */
+const COULEUR_ZONE = { passe: "#f08c00", vendu: "#1e9e4a", jamais: "#d62828" };
+/* Anciennes zones => états actuels */
 function statutZone(z) { return { faite: "vendu", repasser: "passe" }[z.statut] || z.statut || "vendu"; }
-let zoneEdition = null;   // { id, pts, nouveau }
-let zoneChoix = "vendu";
+let zoneEdition = null;   // { id, geo, nouveau }
+let zoneChoix = null, zonePassN = 1;
 let trace = null;         // tracé en cours : { id, nouveau, coins: [L.LatLng], marqueurs, poly }
 
 function ptsVersLatLngs(pts) { const l = []; for (let i = 0; i + 1 < pts.length; i += 2) l.push(L.latLng(pts[i], pts[i + 1])); return l; }
 function latLngsVersPts(l) { const p = []; for (const ll of l) p.push(Math.round(ll.lat * 1e6) / 1e6, Math.round(ll.lng * 1e6) / 1e6); return p; }
 
+/* --- Géométrie (MultiPolygon GeoJSON : [ [ anneau extérieur, trous… ], … ], points [lng, lat]) --- */
+const arrondi = g => g.map(poly => poly.map(an => an.map(([x, y]) => [Math.round(x * 1e6) / 1e6, Math.round(y * 1e6) / 1e6])));
+function geoDepuisPts(pts) {
+  const an = [];
+  for (let i = 0; i + 1 < pts.length; i += 2) an.push([pts[i + 1], pts[i]]);
+  if (an.length < 3) return [];
+  an.push(an[0]);
+  return [[an]];
+}
+function geoZone(z) {
+  if (z._geo && z._geoSrc === z.geo) return z._geo;   // petit cache
+  let g = [];
+  try { g = z.geo ? JSON.parse(z.geo) : geoDepuisPts(z.pts || []); } catch {}
+  Object.defineProperty(z, "_geo", { value: g, writable: true, configurable: true, enumerable: false });
+  Object.defineProperty(z, "_geoSrc", { value: z.geo, writable: true, configurable: true, enumerable: false });
+  return g;
+}
+const versLeaflet = g => g.map(poly => poly.map(an => an.map(([x, y]) => [y, x])));
+function dansAnneau(x, y, an) {
+  let dedans = false;
+  for (let i = 0, j = an.length - 1; i < an.length; j = i++) {
+    const [xi, yi] = an[i], [xj, yj] = an[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) dedans = !dedans;
+  }
+  return dedans;
+}
+const dansGeo = (x, y, g) => g.some(poly => dansAnneau(x, y, poly[0]) && !poly.slice(1).some(t => dansAnneau(x, y, t)));
+function aireAnneau(an) { let a = 0; for (let i = 0, j = an.length - 1; i < an.length; j = i++) a += (an[j][0] + an[i][0]) * (an[j][1] - an[i][1]); return Math.abs(a / 2); }
+const aireGeo = g => g.reduce((s, poly) => s + aireAnneau(poly[0]) - poly.slice(1).reduce((t, h) => t + aireAnneau(h), 0), 0);
+const MINI = 1e-10;   // ~1 m² : en dessous, c'est vide
+/* Point bien à l'intérieur du plus gros morceau, pour poser la pastille, en
+   évitant les pastilles de maisons déjà affichées (eviter : [[lng, lat], …]). */
+function centreGeo(g, eviter = []) {
+  if (!g.length) return null;
+  const poly = g.reduce((a, b) => aireAnneau(b[0]) > aireAnneau(a[0]) ? b : a);
+  const an = poly[0];
+  const ys = an.map(p => p[1]), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const kx = Math.cos(an[0][1] * Math.PI / 180);
+  const loin = (x, y) => Math.min(Infinity, ...eviter.map(([ex, ey]) => Math.hypot((ex - x) * kx, ey - y)));
+  const ESPACE = 0.00015;   // ~15 m
+  let meilleur = null;
+  for (let k = 1; k < 12; k++) {           // lignes horizontales : segments intérieurs
+    const y = y0 + (y1 - y0) * k / 12, xs = [];
+    for (const r of poly) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      const [xi, yi] = r[i], [xj, yj] = r[j];
+      if ((yi > y) !== (yj > y)) xs.push(xi + (y - yi) * (xj - xi) / (yj - yi));
+    }
+    xs.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < xs.length; i += 2) for (const f of [.5, .35, .65, .2, .8]) {
+      const x = xs[i] + (xs[i + 1] - xs[i]) * f;
+      const marge = Math.min((x - xs[i]) * kx, (xs[i + 1] - x) * kx, y - y0, y1 - y);   // loin des bords
+      const score = Math.min(marge, ESPACE) * 2 + Math.min(loin(x, y), ESPACE) * 3 - Math.abs(k - 6) * 1e-6;
+      if (!meilleur || score > meilleur.score) meilleur = { score, x, y };
+    }
+  }
+  return meilleur ? L.latLng(meilleur.y, meilleur.x) : L.latLng(an[0][1], an[0][0]);
+}
+const formeSimple = g => g.length === 1 && g[0].length === 1;   // un seul morceau, sans trou => coins modifiables
+
+/* --- Dessin des zones : surface + pastille identique à celle d'une maison --- */
+let etiquettesZones = {};
 function dessinerZones() {
-  for (const [id, z] of Object.entries(zones)) {
-    const montrer = (!filtreRepasses || statutZone(z) !== "vendu") && !(trace && trace.id === id);
-    if (!montrer) { retirerZone(id); continue; }
-    const c = COULEUR_ZONE[statutZone(z)];
+  const eviter = Object.values(marqueurs).map(m => { const ll = m.getLatLng(); return [ll.lng, ll.lat]; });
+  for (const { id, z, st, geo } of zonesAffichees()) {
+    const c = COULEUR_ZONE[st] || COULEUR_ZONE.vendu;
     const style = { color: c, fillColor: c, weight: 2, fillOpacity: .3, interactive: false };
-    const formes = ptsVersLatLngs(z.pts || []);
-    if (!calquesZones[id]) calquesZones[id] = L.polygon(formes, style).addTo(map);
-    else calquesZones[id].setLatLngs(formes).setStyle(style);
-    // Pastille au centre : nombre de passages (orange), € (vert), ? (rouge). La toucher ouvre la zone.
-    const st = statutZone(z);
-    const html = `<div class="pin zonepin ${{ passe: "absent", vendu: "vendu", jamais: "refus" }[st]}">${st === "passe" ? (z.passages || 1) : st === "vendu" ? "€" : "?"}</div>`;
-    const ic = L.divIcon({ className: "", html, iconSize: [30, 30], iconAnchor: [15, 15] });
-    const centre = calquesZones[id].getCenter();
-    if (!etiquettesZones[id]) etiquettesZones[id] = L.marker(centre, { icon: ic, zIndexOffset: -100 }).addTo(map)
+    if (!calquesZones[id]) calquesZones[id] = L.polygon(versLeaflet(geo), style).addTo(map);
+    else calquesZones[id].setLatLngs(versLeaflet(geo)).setStyle(style);
+    const ic = icone({ statut: { passe: "absent", vendu: "vendu" }[st] || "nouveau", passages: z.passages || 1 });
+    const centre = centreGeo(geo, eviter);
+    eviter.push([centre.lng, centre.lat]);
+    if (!etiquettesZones[id]) etiquettesZones[id] = L.marker(centre, { icon: ic }).addTo(map)
       .on("click", e => { L.DomEvent.stopPropagation(e); if (trace) ajouterCoin(e.latlng); else ouvrirZone(id); });
     else etiquettesZones[id].setLatLng(centre).setIcon(ic);
   }
-  for (const id of Object.keys(calquesZones)) if (!zones[id]) retirerZone(id);
+  const affichees = new Set(zonesAffichees().map(x => x.id));
+  for (const id of new Set([...Object.keys(calquesZones), ...Object.keys(etiquettesZones)])) if (!affichees.has(id)) retirerZone(id);
 }
 function retirerZone(id) {
   if (calquesZones[id]) { map.removeLayer(calquesZones[id]); delete calquesZones[id]; }
   if (etiquettesZones[id]) { map.removeLayer(etiquettesZones[id]); delete etiquettesZones[id]; }
 }
-
-/* Point dans polygone (en coordonnées écran, suffisant à cette échelle) */
-function dansPolygone(p, poly) {
-  let dedans = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const a = poly[i], b = poly[j];
-    if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) dedans = !dedans;
-  }
-  return dedans;
-}
+/* Zone sous un point de l'écran (appui long) */
 function zoneSous(pt) {
-  const ids = Object.keys(calquesZones).filter(id =>
-    dansPolygone(pt, ptsVersLatLngs(zones[id].pts).map(ll => map.latLngToContainerPoint(ll))));
-  return ids.pop() || null;   // la plus récente / au-dessus
+  const ll = map.containerPointToLatLng(pt);
+  const z = zonesAffichees().filter(x => dansGeo(ll.lng, ll.lat, x.geo)).pop();
+  return z ? z.id : null;
+}
+
+/* --- Peinture : la nouvelle zone remplace les anciennes là où elle passe --- */
+function zonesTouchees(geo, sauf) {
+  return Object.entries(zones).filter(([id]) => id !== sauf).map(([id, z]) => {
+    const g = geoZone(z);
+    let inter = [];
+    try { inter = polygonClipping.intersection(g, geo); } catch {}
+    return { id, z, g, aire: aireGeo(inter) };
+  }).filter(x => x.aire > MINI);
+}
+function peindre(id, geo) {
+  for (const { id: autre, z, g } of zonesTouchees(geo, id)) {
+    let reste = [];
+    try { reste = arrondi(polygonClipping.difference(g, geo)); } catch { continue; }
+    if (aireGeo(reste) < MINI * 20) { store.remove(autre); continue; }
+    const d = { ...z, geo: JSON.stringify(reste), majPar: pompier, majLe: Date.now() };
+    delete d.pts;
+    store.save(autre, d);
+  }
 }
 
 /* --- Mode tracé : on touche les coins --- */
@@ -1199,22 +1277,32 @@ $("#zoneFinir").onclick = () => {
 })();
 
 let zoneApercu = null;
-/* id = zone existante (ou null), pts = forme à enregistrer (sinon celle de la zone) */
+/* id = zone existante (ou null) ; pts = coins tracés [lat,lng,…] (sinon forme actuelle) */
 function ouvrirZone(id, pts, idNouveau) {
   const z = id ? zones[id] : null;
-  zoneEdition = { id: id || idNouveau || nouvelId(), pts: pts || z.pts, nouveau: !z };
-  zoneChoix = z ? statutZone(z) : null;   // on choisit soi-même (rien de pré-coché)
-  $("#zoneTitre").textContent = z ? "Modifier la zone" : "Nouvelle zone";
-  $("#zoneInfo").textContent = "Dans la zone, seules les maisons d'une autre couleur (vente, à repasser) restent visibles, en petit point.";
+  const geo = pts ? geoDepuisPts(pts) : geoZone(z);
+  zoneEdition = { id: id || idNouveau || nouvelId(), geo, nouveau: !z };
+  zoneChoix = z ? statutZone(z) : null;
+  if (zoneChoix === "jamais") zoneChoix = null;
+  // N° de passage : celui de la zone ; pour une nouvelle zone posée sur une zone
+  // orange, on propose directement le passage suivant.
+  const dessous = zonesTouchees(geo, zoneEdition.id).filter(x => statutZone(x.z) === "passe");
+  const maxDessous = Math.max(0, ...dessous.map(x => x.z.passages || 1));
+  zonePassN = z && statutZone(z) === "passe" ? (z.passages || 1) : maxDessous + 1;
+  if (!z && maxDessous) zoneChoix = "passe";
+  $("#zoneTitre").textContent = z ? "Zone" : "Nouvelle zone";
+  $("#zoneInfo").textContent = !z && zonesTouchees(geo, zoneEdition.id).length
+    ? "Cette zone passe sur une autre : elle la remplacera à cet endroit."
+    : "";
   $("#zoneNote").value = z?.note || "";
-  $("#zoneOutils").style.display = "";
+  $("#btnZoneForme").style.display = formeSimple(geo) ? "" : "none";
   $("#btnZoneSuppr").style.display = z ? "" : "none";
   const h = [];
   if (z?.creePar) h.push(`Coloriée par ${esc(z.creePar)} ${heure(z.creeLe)}`);
   if (z?.majPar && z.majLe !== z.creeLe) h.push(`Dernière modif : ${esc(z.majPar)} ${heure(z.majLe)}`);
   $("#zoneHisto").innerHTML = h.join("<br>");
   if (zoneApercu) map.removeLayer(zoneApercu);
-  zoneApercu = L.polygon(ptsVersLatLngs(zoneEdition.pts), { weight: 4, fillOpacity: .35, interactive: false }).addTo(map);
+  zoneApercu = L.polygon(versLeaflet(geo), { weight: 4, fillOpacity: .35, interactive: false }).addTo(map);
   majZone();
   $("#voile").classList.add("ouvert");
   $("#ficheZone").classList.add("ouvert");
@@ -1224,37 +1312,18 @@ function majZone() {
   const c = COULEUR_ZONE[zoneChoix] || "#6b7280";
   zoneApercu?.setStyle({ color: c, fillColor: c });
   $("#btnZoneOk").disabled = !zoneChoix;
-  // Passages (zone orange) : comme pour une maison, on peut repasser plusieurs fois
-  const z = zoneEdition && zones[zoneEdition.id];
-  const dejaOrange = z && statutZone(z) === "passe";
-  const n = dejaOrange ? (z.passages || 1) : 0;
   $("#zoneBlocPassage").classList.toggle("visible", zoneChoix === "passe");
-  $("#zonePassage").innerHTML = dejaOrange
-    ? `Déjà <b>${n} passage${n > 1 ? "s" : ""}</b>` + (z.dernierPassage ? ` · dernier ${heure(z.dernierPassage)}${z.dernierPassagePar ? " (" + esc(z.dernierPassagePar) + ")" : ""}` : "")
-    : `En enregistrant : <b>Passage 1</b>`;
-  $("#btnZoneRepasse").style.display = dejaOrange ? "" : "none";
-  $("#btnZoneRepasse").textContent = `🔁 J'ai repassé → passage ${n + 1}`;
+  $("#zPass").textContent = zonePassN;
+  const z = zoneEdition && zones[zoneEdition.id];
+  const avant = z && statutZone(z) === "passe" ? (z.passages || 1) : 0;
+  $("#zonePassage").innerHTML = avant
+    ? (zonePassN > avant ? `En enregistrant : <b>passage ${zonePassN}</b> à ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`
+                         : `Repassé ? Touche <b>+</b> pour noter le passage ${avant + 1}.`) +
+      (z.dernierPassage ? `<br>Dernier passage : ${heure(z.dernierPassage)}${z.dernierPassagePar ? " (" + esc(z.dernierPassagePar) + ")" : ""}` : "")
+    : "";
 }
-function enregistrerZone(repasse) {
-  if (!zoneEdition || !zoneChoix) return;
-  const ancien = zones[zoneEdition.id] || {};
-  const now = Date.now();
-  const d = {
-    ...ancien, type: "zone", statut: zoneChoix, pts: zoneEdition.pts, note: $("#zoneNote").value.trim(),
-    creePar: ancien.creePar || pompier, creeLe: ancien.creeLe || now, majPar: pompier, majLe: now
-  };
-  if (zoneChoix === "passe") {
-    const avant = statutZone(ancien) === "passe" && ancien.type ? (ancien.passages || 1) : 0;
-    d.passages = repasse || !avant ? avant + 1 : avant;
-    if (repasse || !avant) { d.dernierPassage = now; d.dernierPassagePar = pompier; }
-  }
-  store.save(zoneEdition.id, d);
-  vibrer(60);
-  toast(repasse ? `🔁 Zone : passage ${d.passages} enregistré` :
-    { vendu: "🟢 Zone « vendu » enregistrée", passe: "🟠 Zone « à repasser » enregistrée", jamais: "🔴 Zone « jamais passé » enregistrée" }[zoneChoix]);
-  fermerZone();
-}
-$("#btnZoneRepasse").onclick = () => enregistrerZone(true);
+$("#zPassPlus").onclick = () => { vibrer(); zonePassN = Math.min(20, zonePassN + 1); majZone(); };
+$("#zPassMoins").onclick = () => { vibrer(); zonePassN = Math.max(1, zonePassN - 1); majZone(); };
 function fermerZone() {
   $("#ficheZone").classList.remove("ouvert");
   $("#voile").classList.remove("ouvert");
@@ -1264,14 +1333,34 @@ function fermerZone() {
 $$("[data-zone]").forEach(b => b.onclick = () => { vibrer(); zoneChoix = b.dataset.zone; majZone(); });
 $("#btnZoneAnnuler").onclick = fermerZone;
 $("#btnZoneForme").onclick = () => {
-  if (!zoneEdition) return;
-  const { id, pts, nouveau } = zoneEdition;
+  if (!zoneEdition || !formeSimple(zoneEdition.geo)) return;
+  const { id, geo, nouveau } = zoneEdition;
   fermerZone();
-  commencerTrace(nouveau ? null : id, ptsVersLatLngs(pts));
+  commencerTrace(nouveau ? null : id, geo[0][0].slice(0, -1).map(([x, y]) => L.latLng(y, x)));
   if (nouveau) trace.id = id;
   toast("Fais glisser les coins, ou ↩ pour en enlever");
 };
-$("#btnZoneOk").onclick = () => enregistrerZone(false);
+$("#btnZoneOk").onclick = () => {
+  if (!zoneEdition || !zoneChoix) return;
+  const ancien = zones[zoneEdition.id] || {};
+  const now = Date.now();
+  const geo = arrondi(zoneEdition.geo);
+  const d = {
+    ...ancien, type: "zone", statut: zoneChoix, geo: JSON.stringify(geo), note: $("#zoneNote").value.trim(),
+    creePar: ancien.creePar || pompier, creeLe: ancien.creeLe || now, majPar: pompier, majLe: now
+  };
+  delete d.pts;
+  if (zoneChoix === "passe") {
+    const avant = ancien.type && statutZone(ancien) === "passe" ? (ancien.passages || 1) : 0;
+    d.passages = zonePassN;
+    if (zonePassN !== avant) { d.dernierPassage = now; d.dernierPassagePar = pompier; }
+  } else { delete d.passages; delete d.dernierPassage; delete d.dernierPassagePar; }
+  store.save(zoneEdition.id, d);
+  peindre(zoneEdition.id, geo);
+  vibrer(60);
+  toast(zoneChoix === "vendu" ? "✅ Zone faite enregistrée" : `🔁 Zone à repasser · passage ${d.passages}`);
+  fermerZone();
+};
 $("#btnZoneSuppr").onclick = () => {
   if (!zoneEdition || zoneEdition.nouveau) return;
   if (!confirm("Supprimer cette zone ?")) return;

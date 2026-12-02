@@ -85,9 +85,11 @@ const firebaseConfig = {
 | Ajouter une maison | Toucher la maison sur la carte (zoomer au max pour voir les numéros) |
 | Modifier / repasser | Toucher le marqueur existant |
 | Mauvais numéro proposé | Sous l'adresse, toucher le bon numéro parmi les adresses voisines (ou le taper) |
-| Colorier une zone | Bouton **🖍️ Zone** (ou appui long sur la carte), puis **toucher les coins** un par un → ✔ Terminer → 🟢 **Vendu**, 🟠 **À repasser** ou 🔴 **Jamais passé**. Dans la zone, seules les maisons d'une autre couleur restent visibles (petit point) ; les refus sont masqués. Une maison masquée s'ouvre en touchant sa place |
-| Repasser une zone orange | Toucher la **pastille au centre** de la zone → **🔁 J'ai repassé** (passage 2, 3…) |
-| Modifier / supprimer une zone | Toucher la pastille au centre de la zone → ✏️ Modifier la forme, changer la couleur, ou 🗑 Supprimer |
+| Colorier une rue / un quartier | Bouton **🖍️ Zone** (ou appui long sur la carte), puis **toucher les coins** un par un → ✔ Terminer → ✅ **Fait / vendu** (vert) ou 🔁 **À repasser** (orange, avec n° de passage). ↩ Retour enlève le dernier coin ; on peut faire glisser un coin |
+| Zone par-dessus une autre | Comme de la peinture : **la nouvelle remplace l'ancienne** à cet endroit (jamais deux couleurs l'une sur l'autre). Sur une zone orange, l'appli propose directement le passage suivant |
+| Repasser une zone | Toucher la **pastille** de la zone (même pastille qu'une maison) → **+** → Enregistrer |
+| Maisons dans une zone | Seules restent visibles celles qui disent autre chose que la zone : une vente dans une zone orange, un « à repasser » dans une zone verte, une maison repassée plus souvent. Une maison masquée s'ouvre en touchant sa place |
+| Modifier / supprimer une zone | Toucher sa pastille → ✏️ Modifier la forme, changer l'état, ou 🗑 Supprimer |
 | Aller à une commune | 🗺️ → Pauillac, Le Pouyalet, St-Estèphe, St-Seurin, Cissac, St-Sauveur, St-Julien, ou tout le secteur |
 | Me localiser / suivre | 📍 (bouton bleu = suivi actif) |
 | Voir les repasses | 🔁 Repasses |
