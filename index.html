@@ -379,7 +379,7 @@ const firebaseConfig = {
 
 /* Version de l'appli : à changer à chaque publication. Les téléphones comparent
    avec la version en ligne et se mettent à jour tout seuls. */
-const VERSION = "2026.12.02-3";
+const VERSION = "2026.12.02-4";
 
 /* Nom de la collection Firestore. Change-le chaque année (ex : "tournee_2027")
    pour repartir d'une carte vierge sans effacer l'historique. */
@@ -1022,14 +1022,32 @@ let trace = null;         // tracé en cours : { id, nouveau, coins: [L.LatLng],
 function ptsVersLatLngs(pts) { const l = []; for (let i = 0; i + 1 < pts.length; i += 2) l.push(L.latLng(pts[i], pts[i + 1])); return l; }
 function latLngsVersPts(l) { const p = []; for (const ll of l) p.push(Math.round(ll.lat * 1e6) / 1e6, Math.round(ll.lng * 1e6) / 1e6); return p; }
 
+/* La couleur d'une zone = les maisons PAS encore notées. Les maisons déjà
+   notées gardent leur propre pastille : on « perce » la zone autour de chacune
+   (petit rond de ~7 m) pour que la couleur de la zone ne passe pas dessus. */
+const RAYON_TROU = 7;   // mètres
+function formeAvecTrous(pts) {
+  const contour = ptsVersLatLngs(pts);
+  if (contour.length < 3) return contour;
+  const poly = contour.map(ll => L.point(ll.lng, ll.lat));
+  const trous = Object.values(maisons).filter(m => visible(m) && dansPolygone(L.point(m.lng, m.lat), poly)).map(m => {
+    const dLat = RAYON_TROU / 111320, dLng = RAYON_TROU / (111320 * Math.cos(m.lat * Math.PI / 180));
+    const rond = [];
+    for (let k = 0; k < 16; k++) { const a = k / 16 * 2 * Math.PI; rond.push([m.lat + dLat * Math.sin(a), m.lng + dLng * Math.cos(a)]); }
+    return rond;
+  });
+  return trous.length ? [contour, ...trous] : contour;
+}
+
 function dessinerZones() {
   for (const [id, z] of Object.entries(zones)) {
     const montrer = (!filtreRepasses || statutZone(z) !== "vendu") && !(trace && trace.id === id);
     if (!montrer) { if (calquesZones[id]) { map.removeLayer(calquesZones[id]); delete calquesZones[id]; } continue; }
     const c = COULEUR_ZONE[statutZone(z)];
     const style = { color: c, fillColor: c, weight: 2, fillOpacity: .3, interactive: false };
-    if (!calquesZones[id]) calquesZones[id] = L.polygon(ptsVersLatLngs(z.pts || []), style).addTo(map);
-    else calquesZones[id].setLatLngs(ptsVersLatLngs(z.pts || [])).setStyle(style);
+    const formes = formeAvecTrous(z.pts || []);
+    if (!calquesZones[id]) calquesZones[id] = L.polygon(formes, style).addTo(map);
+    else calquesZones[id].setLatLngs(formes).setStyle(style);
   }
   for (const id of Object.keys(calquesZones)) {
     if (!zones[id]) { map.removeLayer(calquesZones[id]); delete calquesZones[id]; }
@@ -1049,14 +1067,6 @@ function zoneSous(pt) {
   const ids = Object.keys(calquesZones).filter(id =>
     dansPolygone(pt, ptsVersLatLngs(zones[id].pts).map(ll => map.latLngToContainerPoint(ll))));
   return ids.pop() || null;   // la plus récente / au-dessus
-}
-
-/* Couleur proposée : vert s'il y a une vente dans la zone, orange s'il y a des
-   maisons notées mais aucune vente, rouge s'il n'y a encore rien. */
-function suggestionZone(pts) {
-  const poly = ptsVersLatLngs(pts).map(ll => L.point(ll.lng, ll.lat));
-  const dedans = Object.values(maisons).filter(m => dansPolygone(L.point(m.lng, m.lat), poly));
-  return dedans.some(m => m.statut === "vendu") ? "vendu" : dedans.length ? "passe" : "jamais";
 }
 
 /* --- Mode tracé : on touche les coins --- */
@@ -1165,9 +1175,9 @@ let zoneApercu = null;
 function ouvrirZone(id, pts, idNouveau) {
   const z = id ? zones[id] : null;
   zoneEdition = { id: id || idNouveau || nouvelId(), pts: pts || z.pts, nouveau: !z };
-  zoneChoix = z ? statutZone(z) : suggestionZone(zoneEdition.pts);
+  zoneChoix = z ? statutZone(z) : null;   // on choisit soi-même (rien de pré-coché)
   $("#zoneTitre").textContent = z ? "Modifier la zone" : "Nouvelle zone";
-  $("#zoneInfo").textContent = z ? "" : "Couleur proposée d'après les maisons déjà notées dans la zone : change-la si besoin.";
+  $("#zoneInfo").textContent = "La couleur s'applique aux maisons PAS encore notées dans la zone. Les maisons déjà notées gardent leur propre pastille.";
   $("#zoneNote").value = z?.note || "";
   $("#zoneOutils").style.display = "";
   $("#btnZoneSuppr").style.display = z ? "" : "none";
@@ -1176,15 +1186,16 @@ function ouvrirZone(id, pts, idNouveau) {
   if (z?.majPar && z.majLe !== z.creeLe) h.push(`Dernière modif : ${esc(z.majPar)} ${heure(z.majLe)}`);
   $("#zoneHisto").innerHTML = h.join("<br>");
   if (zoneApercu) map.removeLayer(zoneApercu);
-  zoneApercu = L.polygon(ptsVersLatLngs(zoneEdition.pts), { weight: 4, fillOpacity: .35, interactive: false }).addTo(map);
+  zoneApercu = L.polygon(formeAvecTrous(zoneEdition.pts), { weight: 4, fillOpacity: .35, interactive: false }).addTo(map);
   majZone();
   $("#voile").classList.add("ouvert");
   $("#ficheZone").classList.add("ouvert");
 }
 function majZone() {
   $$("[data-zone]").forEach(b => b.classList.toggle("choisi", b.dataset.zone === zoneChoix));
-  const c = COULEUR_ZONE[zoneChoix];
+  const c = COULEUR_ZONE[zoneChoix] || "#6b7280";
   zoneApercu?.setStyle({ color: c, fillColor: c });
+  $("#btnZoneOk").disabled = !zoneChoix;
 }
 function fermerZone() {
   $("#ficheZone").classList.remove("ouvert");
@@ -1203,7 +1214,7 @@ $("#btnZoneForme").onclick = () => {
   toast("Fais glisser les coins, ou ↩ pour en enlever");
 };
 $("#btnZoneOk").onclick = () => {
-  if (!zoneEdition) return;
+  if (!zoneEdition || !zoneChoix) return;
   const ancien = zones[zoneEdition.id] || {};
   const now = Date.now();
   store.save(zoneEdition.id, {
@@ -1275,6 +1286,12 @@ function rendreBilan() {
       <tbody>${lignes}
         <tr class="total"><td>Total</td><td>${tot.cal}</td><td>${euros(tot.esp)}</td><td>${euros(tot.chq)}</td><td>${euros(global)}</td></tr>
       </tbody></table>` : `<p style="color:var(--gris)">Aucune vente pour l'instant.</p>`}
+    ${ventes.length ? `<label class="petit">Liste des ventes (${ventes.length} maison${ventes.length > 1 ? "s" : ""} · ${tot.cal} calendrier${tot.cal > 1 ? "s" : ""})</label>
+      <table><thead><tr><th>Adresse</th><th>Cal.</th><th>Montant</th></tr></thead><tbody>${
+      [...ventes].sort((a, b) => (b.venduLe || 0) - (a.venduLe || 0)).map(v =>
+        `<tr><td>${esc([v.numero, v.rue].filter(Boolean).join(" ") || "?")}<br><small style="color:var(--gris)">${esc(v.encaissePar || "")} · ${v.paiement === "cheque" ? "chèque" : "espèces"}</small></td>` +
+        `<td>${Number(v.qte) || 1}</td><td>${euros(v.montant)}</td></tr>`).join("")}</tbody></table>
+      <div class="info" style="font-size:13px;color:var(--gris)">Une erreur ? Touche la maison sur la carte pour la corriger.</div>` : ""}
     ${(() => {
       const pc = {};
       for (const m of tous) {
