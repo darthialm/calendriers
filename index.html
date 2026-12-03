@@ -129,6 +129,9 @@
   .btn.secondaire { background: var(--doux); color: var(--texte); }
   .btn.danger { background: #fff; color: var(--refus); border: 2px solid #fecaca; }
   .btn:disabled { opacity: .4; }
+  .btn.incomplet { opacity: .45; }
+  .manque { animation: manque .9s ease 2; border-radius: 12px; }
+  @keyframes manque { 0%, 100% { box-shadow: 0 0 0 0 rgba(200,16,46,0); } 50% { box-shadow: 0 0 0 4px rgba(200,16,46,.85); } }
 
   /* ---------- Bilan ---------- */
   .kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -247,7 +250,7 @@
       <button class="gros" data-montant="15">15 €</button>
       <button class="gros" data-montant="20">20 €</button>
     </div>
-    <input class="champ" id="montantAutre" type="number" inputmode="decimal" min="0" step="0.5" placeholder="Autre montant (€)" style="margin-top:8px">
+    <input class="champ" id="montantAutre" type="text" inputmode="decimal" autocomplete="off" placeholder="Autre montant (€) ex : 7,50" style="margin-top:8px">
     <label class="petit">Paiement</label>
     <div class="ligne paiement">
       <button class="gros" data-paiement="especes">💶 Espèces</button>
@@ -385,7 +388,7 @@ const firebaseConfig = {
 
 /* Version de l'appli : à changer à chaque publication. Les téléphones comparent
    avec la version en ligne et se mettent à jour tout seuls. */
-const VERSION = "2026.12.03-1";
+const VERSION = "2026.12.03-2";
 
 /* Nom de la collection Firestore. Change-le chaque année (ex : "tournee_2027")
    pour repartir d'une carte vierge sans effacer l'historique. */
@@ -492,7 +495,7 @@ async function initStockage() {
   const sauverCache = () => { clearTimeout(tSave); tSave = setTimeout(() => lsSet(LS_SYNC, JSON.stringify({ srv: derniereSync, maisons, zones })), 500); };
 
   store = {
-    save: (id, d) => fs.setDoc(fs.doc(col, id), { ...d, srv: fs.serverTimestamp() })
+    save: (id, d) => fs.setDoc(fs.doc(col, id), { ...sansVide(d), srv: fs.serverTimestamp() })
       .catch(e => { console.error(e); toast("⚠ Erreur d'enregistrement"); }),
     remove: id => fs.setDoc(fs.doc(col, id), { supprime: true, majPar: pompier, majLe: Date.now(), srv: fs.serverTimestamp() })
       .catch(e => { console.error(e); toast("⚠ Erreur de suppression"); })
@@ -524,6 +527,9 @@ async function initStockage() {
     toast("⚠ Active la connexion « Anonyme » dans Firebase Authentication");
   });
 }
+
+/* Retire les champs vides (undefined) qu'une base Firestore refuserait */
+function sansVide(d) { return Object.fromEntries(Object.entries(d).filter(([, v]) => v !== undefined && !(typeof v === "number" && isNaN(v)))); }
 
 /* Range un document reçu : zone coloriée ou maison (null = supprimé) */
 function ranger(id, d) {
@@ -894,7 +900,7 @@ function ouvrirFiche(id, latlng) {
   $("#adrNum").value = m?.numero || "";
   $("#adrRue").value = m?.rue || "";
   $("#note").value = m?.note || "";
-  $("#montantAutre").value = (m?.montant && ![5, 10, 15, 20].includes(m.montant)) ? m.montant : "";
+  $("#montantAutre").value = (m?.montant && ![5, 10, 15, 20].includes(m.montant)) ? String(m.montant).replace(".", ",") : "";
   $("#adrEtat").textContent = "";
   $("#adrProches").innerHTML = "";
   $("#btnSuppr").style.display = m ? "" : "none";
@@ -963,13 +969,27 @@ function majFiche() {
     `En enregistrant : <b>Passage ${prochain}</b> à ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}` +
     (m?.dernierPassage ? `<br>Dernier passage : ${heure(m.dernierPassage)}${m.dernierPassagePar ? " (" + esc(m.dernierPassagePar) + ")" : ""}` : "");
 
-  let ok = !!choix.statut;
-  if (choix.statut === "vendu") ok = montantFinal() > 0 && !!choix.paiement;
-  $("#btnEnregistrer").disabled = !ok;
+  $("#btnEnregistrer").classList.toggle("incomplet", !!ceQuiManque());
+}
+
+/* Ce qu'il manque pour enregistrer (null = tout est bon). Le bouton reste
+   toujours cliquable : s'il manque quelque chose, il le dit au lieu de ne rien faire. */
+function ceQuiManque() {
+  if (!choix.statut) return { msg: "Choisis Vendu, Absent ou Refus", el: ".statuts" };
+  if (choix.statut === "vendu") {
+    if (!(montantFinal() > 0)) return { msg: $("#montantAutre").value.trim() ? "Montant illisible : tape par ex. 7,50" : "Choisis le montant (5, 10, 15, 20 € ou autre)", el: ".montants" };
+    if (!choix.paiement) return { msg: "Choisis Espèces ou Chèque", el: ".paiement" };
+  }
+  return null;
+}
+function signalerManque(x) {
+  toast("⚠ " + x.msg); vibrer([40, 60, 40]);
+  const el = $("#fiche " + x.el);
+  if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); el.classList.remove("manque"); void el.offsetWidth; el.classList.add("manque"); }
 }
 
 function montantFinal() {
-  const autre = parseFloat(String($("#montantAutre").value).replace(",", "."));
+  const autre = parseFloat(String($("#montantAutre").value).replace(/[€\s]/g, "").replace(",", "."));
   return autre > 0 ? autre : (choix.montant || 0);
 }
 
@@ -987,7 +1007,13 @@ $("#btnAnnuler").onclick = fermerFiche;
 $("#voile").onclick = () => { fermerFiche(); fermerBilan(); fermerZone(); $("#secteurs").classList.remove("ouvert"); };
 
 $("#btnEnregistrer").onclick = () => {
-  if (!edition || !choix.statut) return;
+  if (!edition) { toast("⚠ Fiche fermée, touche à nouveau la maison"); return; }
+  const manque = ceQuiManque();
+  if (manque) return signalerManque(manque);
+  try { enregistrerMaison(); }
+  catch (e) { console.error(e); toast("⚠ Pas enregistré : " + (e.message || e)); }
+};
+function enregistrerMaison() {
   const ancien = maisons[edition.id] || {};
   const now = Date.now();
   const d = {
@@ -1311,7 +1337,7 @@ function majZone() {
   $$("[data-zone]").forEach(b => b.classList.toggle("choisi", b.dataset.zone === zoneChoix));
   const c = COULEUR_ZONE[zoneChoix] || "#6b7280";
   zoneApercu?.setStyle({ color: c, fillColor: c });
-  $("#btnZoneOk").disabled = !zoneChoix;
+  $("#btnZoneOk").classList.toggle("incomplet", !zoneChoix);
   $("#zoneBlocPassage").classList.toggle("visible", zoneChoix === "passe");
   $("#zPass").textContent = zonePassN;
   const z = zoneEdition && zones[zoneEdition.id];
@@ -1341,7 +1367,8 @@ $("#btnZoneForme").onclick = () => {
   toast("Fais glisser les coins, ou ↩ pour en enlever");
 };
 $("#btnZoneOk").onclick = () => {
-  if (!zoneEdition || !zoneChoix) return;
+  if (!zoneEdition) return;
+  if (!zoneChoix) { toast("⚠ Choisis Fait / vendu ou À repasser"); vibrer([40, 60, 40]); return; }
   const ancien = zones[zoneEdition.id] || {};
   const now = Date.now();
   const geo = arrondi(zoneEdition.geo);
