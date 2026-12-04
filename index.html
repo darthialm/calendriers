@@ -243,7 +243,7 @@
     <div class="qte">
       <button id="qteMoins">−</button><output id="qte">1</output><button id="qtePlus">+</button>
     </div>
-    <label class="petit">Montant total</label>
+    <label class="petit">Montant total <span style="text-transform:none;font-weight:500">(facultatif)</span></label>
     <div class="montants">
       <button class="gros" data-montant="5">5 €</button>
       <button class="gros" data-montant="10">10 €</button>
@@ -251,7 +251,7 @@
       <button class="gros" data-montant="20">20 €</button>
     </div>
     <input class="champ" id="montantAutre" type="text" inputmode="decimal" autocomplete="off" placeholder="Autre montant (€) ex : 7,50" style="margin-top:8px">
-    <label class="petit">Paiement</label>
+    <label class="petit">Paiement <span style="text-transform:none;font-weight:500">(facultatif)</span></label>
     <div class="ligne paiement">
       <button class="gros" data-paiement="especes">💶 Espèces</button>
       <button class="gros" data-paiement="cheque">🧾 Chèque</button>
@@ -388,7 +388,7 @@ const firebaseConfig = {
 
 /* Version de l'appli : à changer à chaque publication. Les téléphones comparent
    avec la version en ligne et se mettent à jour tout seuls. */
-const VERSION = "2026.12.03-2";
+const VERSION = "2026.12.04-1";
 
 /* Nom de la collection Firestore. Change-le chaque année (ex : "tournee_2027")
    pour repartir d'une carte vierge sans effacer l'historique. */
@@ -977,8 +977,9 @@ function majFiche() {
 function ceQuiManque() {
   if (!choix.statut) return { msg: "Choisis Vendu, Absent ou Refus", el: ".statuts" };
   if (choix.statut === "vendu") {
-    if (!(montantFinal() > 0)) return { msg: $("#montantAutre").value.trim() ? "Montant illisible : tape par ex. 7,50" : "Choisis le montant (5, 10, 15, 20 € ou autre)", el: ".montants" };
-    if (!choix.paiement) return { msg: "Choisis Espèces ou Chèque", el: ".paiement" };
+    // Montant et paiement sont FACULTATIFS (on peut faire les comptes à la fin) ;
+    // seul un montant tapé mais illisible bloque, pour ne pas le perdre.
+    if ($("#montantAutre").value.trim() && !(montantFinal() > 0)) return { msg: "Montant illisible : tape par ex. 7,50", el: ".montants" };
   }
   return null;
 }
@@ -994,9 +995,11 @@ function montantFinal() {
 }
 
 $$(".statut").forEach(b => b.onclick = () => { vibrer(); choix.statut = b.dataset.statut; majFiche(); });
-$$("[data-montant]").forEach(b => b.onclick = () => { vibrer(); choix.montant = Number(b.dataset.montant); $("#montantAutre").value = ""; majFiche(); });
+$$("[data-montant]").forEach(b => b.onclick = () => {   // re-toucher = annuler
+  vibrer(); const v = Number(b.dataset.montant);
+  choix.montant = choix.montant === v && !$("#montantAutre").value ? null : v; $("#montantAutre").value = ""; majFiche(); });
 $("#montantAutre").oninput = () => { if ($("#montantAutre").value) choix.montant = null; majFiche(); };
-$$("[data-paiement]").forEach(b => b.onclick = () => { vibrer(); choix.paiement = b.dataset.paiement; majFiche(); });
+$$("[data-paiement]").forEach(b => b.onclick = () => { vibrer(); choix.paiement = choix.paiement === b.dataset.paiement ? null : b.dataset.paiement; majFiche(); });
 $("#qtePlus").onclick = () => { vibrer(); choix.qte = Math.min(20, choix.qte + 1); majFiche(); };
 $("#qteMoins").onclick = () => { vibrer(); choix.qte = Math.max(1, choix.qte - 1); majFiche(); };
 $$(".chip").forEach(b => b.onclick = () => {
@@ -1032,6 +1035,8 @@ function enregistrerMaison() {
   if (choix.statut === "vendu") {
     d.montant = montantFinal();
     d.paiement = choix.paiement;
+    if (!(d.montant > 0)) delete d.montant;     // montant non noté
+    if (!d.paiement) delete d.paiement;          // paiement non noté
     d.qte = choix.qte;
     // On garde l'encaisseur d'origine si on corrige une vente existante
     d.encaissePar = (ancien.statut === "vendu" && ancien.encaissePar) ? ancien.encaissePar : pompier;
@@ -1050,7 +1055,7 @@ function enregistrerMaison() {
 
   store.save(edition.id, d);
   vibrer(60);
-  toast(choix.statut === "vendu" ? `✅ ${euros(d.montant)} encaissés par ${d.encaissePar}` :
+  toast(choix.statut === "vendu" ? (d.montant ? `✅ ${euros(d.montant)} encaissés par ${d.encaissePar}` : `✅ ${d.qte} calendrier${d.qte > 1 ? "s" : ""} vendu${d.qte > 1 ? "s" : ""}`) :
         choix.statut === "absent" ? `🔁 Passage ${d.passages} enregistré` : "⛔ Refus enregistré");
   if (tempMarker) { map.removeLayer(tempMarker); tempMarker = null; }
   fermerFiche();
@@ -1414,7 +1419,7 @@ $("#btnFiltre").onclick = () => {
    ========================================================================== */
 function rendreBilan() {
   const ventes = Object.values(maisons).filter(m => m.statut === "vendu");
-  const tot = { cal: 0, esp: 0, chq: 0, nbChq: 0 };
+  const tot = { cal: 0, esp: 0, chq: 0, nbChq: 0, calChiffre: 0, sansMontant: 0, sansPaiement: 0 };
   const parP = {};
   for (const v of ventes) {
     const p = v.encaissePar || "?";
@@ -1422,6 +1427,8 @@ function rendreBilan() {
     parP[p] ??= { cal: 0, esp: 0, chq: 0, nbChq: 0, ventes: 0 };
     parP[p].cal += q; parP[p].ventes++;
     tot.cal += q;
+    if (mt > 0) tot.calChiffre += q; else tot.sansMontant++;
+    if (mt > 0 && !v.paiement) tot.sansPaiement++;
     if (v.paiement === "cheque") { parP[p].chq += mt; parP[p].nbChq++; tot.chq += mt; tot.nbChq++; }
     else { parP[p].esp += mt; tot.esp += mt; }
   }
@@ -1436,10 +1443,14 @@ function rendreBilan() {
     <div class="kpis">
       <div class="kpi big"><div class="l">Montant global encaissé</div><div class="v">${euros(global)}</div></div>
       <div class="kpi"><div class="l">Calendriers vendus</div><div class="v">${tot.cal}</div></div>
-      <div class="kpi"><div class="l">Moyenne / calendrier</div><div class="v">${euros(tot.cal ? global / tot.cal : 0)}</div></div>
+      <div class="kpi"><div class="l">Moyenne / calendrier</div><div class="v">${euros(tot.calChiffre ? global / tot.calChiffre : 0)}</div></div>
       <div class="kpi"><div class="l">💶 Espèces</div><div class="v">${euros(tot.esp)}</div></div>
       <div class="kpi"><div class="l">🧾 Chèques (${tot.nbChq})</div><div class="v">${euros(tot.chq)}</div></div>
     </div>
+    ${tot.sansMontant || tot.sansPaiement ? `<div class="info" style="background:#fff7ed;border-radius:12px;padding:10px 12px">
+      ${tot.sansMontant ? `📝 <b>${tot.sansMontant}</b> vente${tot.sansMontant > 1 ? "s" : ""} sans montant (pas dans les totaux en €).<br>` : ""}
+      ${tot.sansPaiement ? `💶 <b>${tot.sansPaiement}</b> vente${tot.sansPaiement > 1 ? "s" : ""} sans moyen de paiement : comptée${tot.sansPaiement > 1 ? "s" : ""} en espèces.<br>` : ""}
+      <span style="font-size:13px;color:var(--gris)">Pour compléter : liste des ventes plus bas, ou touche la maison sur la carte.</span></div>` : ""}
     ${moi ? `<label class="petit">Ma caisse (${esc(pompier)})</label>
       <div class="kpi" style="background:#fff1f2"><div class="v" style="color:var(--rouge)">${euros(moi.esp + moi.chq)}</div>
       <div class="l">${moi.cal} calendrier(s) · ${euros(moi.esp)} espèces · ${euros(moi.chq)} en ${moi.nbChq} chèque(s)</div></div>` : ""}
@@ -1452,8 +1463,8 @@ function rendreBilan() {
     ${ventes.length ? `<label class="petit">Liste des ventes (${ventes.length} maison${ventes.length > 1 ? "s" : ""} · ${tot.cal} calendrier${tot.cal > 1 ? "s" : ""})</label>
       <table><thead><tr><th>Adresse</th><th>Cal.</th><th>Montant</th></tr></thead><tbody>${
       [...ventes].sort((a, b) => (b.venduLe || 0) - (a.venduLe || 0)).map(v =>
-        `<tr><td>${esc([v.numero, v.rue].filter(Boolean).join(" ") || "?")}<br><small style="color:var(--gris)">${esc(v.encaissePar || "")} · ${v.paiement === "cheque" ? "chèque" : "espèces"}</small></td>` +
-        `<td>${Number(v.qte) || 1}</td><td>${euros(v.montant)}</td></tr>`).join("")}</tbody></table>
+        `<tr><td>${esc([v.numero, v.rue].filter(Boolean).join(" ") || "?")}<br><small style="color:var(--gris)">${esc(v.encaissePar || "")} · ${v.paiement === "cheque" ? "chèque" : v.paiement ? "espèces" : "paiement ?"}</small></td>` +
+        `<td>${Number(v.qte) || 1}</td><td>${Number(v.montant) > 0 ? euros(v.montant) : "—"}</td></tr>`).join("")}</tbody></table>
       <div class="info" style="font-size:13px;color:var(--gris)">Une erreur ? Touche la maison sur la carte pour la corriger.</div>` : ""}
     ${(() => {
       const pc = {};
