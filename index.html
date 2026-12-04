@@ -230,7 +230,7 @@
   <div id="adrEtat"></div>
   <div class="chips" id="adrProches"></div>
 
-  <label class="petit">Résultat du passage</label>
+  <label class="petit">Résultat du passage <span style="text-transform:none;font-weight:500">(un appui = enregistré)</span></label>
   <div class="statuts">
     <button class="statut vendu" data-statut="vendu"><span class="ico">✅</span>Vendu</button>
     <button class="statut absent" data-statut="absent"><span class="ico">🔁</span>Absent<br>À repasser</button>
@@ -388,7 +388,7 @@ const firebaseConfig = {
 
 /* Version de l'appli : à changer à chaque publication. Les téléphones comparent
    avec la version en ligne et se mettent à jour tout seuls. */
-const VERSION = "2026.12.04-1";
+const VERSION = "2026.12.04-2";
 
 /* Nom de la collection Firestore. Change-le chaque année (ex : "tournee_2027")
    pour repartir d'une carte vierge sans effacer l'historique. */
@@ -904,6 +904,7 @@ function ouvrirFiche(id, latlng) {
   $("#adrEtat").textContent = "";
   $("#adrProches").innerHTML = "";
   $("#btnSuppr").style.display = m ? "" : "none";
+  $("#btnEnregistrer").style.display = m ? "" : "none";   // nouvelle maison : le choix du résultat suffit
 
   // Historique
   const h = [];
@@ -952,7 +953,7 @@ function fermerFiche() {
 
 function majFiche() {
   const m = edition && !edition.nouveau ? maisons[edition.id] : null;
-  $$(".statut").forEach(b => b.classList.toggle("choisi", b.dataset.statut === choix.statut));
+  $$(".statut[data-statut]").forEach(b => b.classList.toggle("choisi", b.dataset.statut === choix.statut));
   $("#blocVendu").classList.toggle("visible", choix.statut === "vendu");
   $("#blocAbsent").classList.toggle("visible", choix.statut === "absent");
   $("#blocRefus").classList.toggle("visible", choix.statut === "refus");
@@ -994,7 +995,18 @@ function montantFinal() {
   return autre > 0 ? autre : (choix.montant || 0);
 }
 
-$$(".statut").forEach(b => b.onclick = () => { vibrer(); choix.statut = b.dataset.statut; majFiche(); });
+/* Un seul appui : toucher Vendu / Absent / Refus ENREGISTRE tout de suite et
+   ferme la fiche (avec ce qui est déjà rempli : quantité, montant, note…).
+   Pour ajouter un montant ensuite : retoucher la maison, remplir, Enregistrer. */
+$$(".statut[data-statut]").forEach(b => b.onclick = () => {
+  vibrer();
+  choix.statut = b.dataset.statut;
+  majFiche();
+  const manque = ceQuiManque();
+  if (manque) return signalerManque(manque);
+  try { enregistrerMaison(); }
+  catch (e) { console.error(e); toast("⚠ Pas enregistré : " + (e.message || e)); }
+});
 $$("[data-montant]").forEach(b => b.onclick = () => {   // re-toucher = annuler
   vibrer(); const v = Number(b.dataset.montant);
   choix.montant = choix.montant === v && !$("#montantAutre").value ? null : v; $("#montantAutre").value = ""; majFiche(); });

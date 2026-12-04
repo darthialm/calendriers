@@ -83,7 +83,7 @@ const firebaseConfig = {
 | Action | Comment |
 |---|---|
 | Ajouter une maison | Toucher la maison sur la carte (zoomer au max pour voir les numéros) |
-| Noter une vente vite | Toucher la maison → **Vendu** → Enregistrer. Le **montant** et le **paiement** sont **facultatifs** : la Caisse signale les ventes à compléter |
+| Noter une maison | Toucher la maison → **Vendu**, **Absent** ou **Refus** : **un seul appui, c'est enregistré** (fiche fermée). Montant et paiement facultatifs : pour les ajouter, retoucher la maison, remplir, **Enregistrer**. La Caisse signale les ventes à compléter |
 | Modifier / repasser | Toucher le marqueur existant |
 | Mauvais numéro proposé | Sous l'adresse, toucher le bon numéro parmi les adresses voisines (ou le taper) |
 | Colorier une rue / un quartier | Bouton **🖍️ Zone** (ou appui long sur la carte), puis **toucher les coins** un par un → ✔ Terminer → ✅ **Fait / vendu** (vert) ou 🔁 **À repasser** (orange, avec n° de passage). ↩ Retour enlève le dernier coin ; on peut faire glisser un coin |
